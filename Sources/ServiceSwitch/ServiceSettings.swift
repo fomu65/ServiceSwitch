@@ -529,7 +529,7 @@ private struct ServiceEditor: View {
                         }
                         .pickerStyle(.menu)
                         if #available(macOS 26.0, *) {
-                            Button("Describe your service…") { showsSetupAssistant = true }
+                            Button("Add with Apple Intelligence") { showsSetupAssistant = true }
                                 .popover(isPresented: $showsSetupAssistant) {
                                     ServiceSetupAssistant { suggestion in
                                         selectTemplate(suggestion.template.id)
