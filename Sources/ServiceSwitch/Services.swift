@@ -73,13 +73,13 @@ enum ServiceState: Equatable {
 
     var label: String {
         switch self {
-        case .off: return "Off"
-        case .starting: return "Starting"
-        case .checking: return "Checking sign-in"
-        case .authenticating: return "Sign in in Terminal"
-        case .browserSignIn: return "Sign in in your browser"
-        case .running: return "Running"
-        case .stopping: return "Stopping"
+        case .off: return L10n.text("Off")
+        case .starting: return L10n.text("Starting")
+        case .checking: return L10n.text("Checking sign-in")
+        case .authenticating: return L10n.text("Sign in in Terminal")
+        case .browserSignIn: return L10n.text("Sign in in your browser")
+        case .running: return L10n.text("Running")
+        case .stopping: return L10n.text("Stopping")
         case .failed(let message): return message
         }
     }
@@ -104,10 +104,10 @@ enum MenuBarHealth: Equatable {
 
     var description: String {
         switch self {
-        case .idle: return "No active services"
-        case .healthy: return "All active services running"
-        case .attention: return "Services need attention"
-        case .failed: return "No services running"
+        case .idle: return L10n.text("No active services")
+        case .healthy: return L10n.text("All active services running")
+        case .attention: return L10n.text("Services need attention")
+        case .failed: return L10n.text("No services running")
         }
     }
 }
@@ -285,13 +285,13 @@ final class Services: ObservableObject {
             try Task.checkCancellation()
             if Service.requiresExplicitServingFolder(service.command),
                service.directory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                throw SignInError(message: "Choose a working folder for the Python file server.")
+                throw SignInError(message: L10n.text("Choose a working folder for the Python file server."))
             }
             let secret = service.usesKeychainSecret == true ? try ServiceKeychain.get(id) : nil
             var isDirectory: ObjCBool = false
             guard FileManager.default.fileExists(atPath: service.workingDirectory, isDirectory: &isDirectory),
                   isDirectory.boolValue else {
-                throw CocoaError(.fileNoSuchFile, userInfo: [NSLocalizedDescriptionKey: "Working directory unavailable"])
+                throw CocoaError(.fileNoSuchFile, userInfo: [NSLocalizedDescriptionKey: L10n.text("Working directory unavailable")])
             }
 
             if !service.authCommand.isEmpty {
@@ -307,7 +307,7 @@ final class Services: ObservableObject {
                         let status = try await execute(service.authCommand, service: service, secret: secret)
                         try Task.checkCancellation()
                         guard status == 0 else {
-                            throw SignInError(message: "Browser sign-in failed. Check the service log.")
+                            throw SignInError(message: L10n.text("Browser sign-in failed. Check the service log."))
                         }
                     } else {
                         states[id] = .authenticating
@@ -321,9 +321,9 @@ final class Services: ObservableObject {
             try Task.checkCancellation()
             let message: String
             if status & 0x7f == 0 {
-                message = "Exited with code \(status >> 8)"
+                message = L10n.format("Exited with code %d", status >> 8)
             } else {
-                message = "Stopped by signal \(status & 0x7f)"
+                message = L10n.format("Stopped by signal %d", status & 0x7f)
             }
             states[id] = .failed(message)
             reportIncident(service, .unexpectedExit(message))
@@ -417,7 +417,7 @@ final class Services: ObservableObject {
         try Data(content.utf8).write(to: script)
         try Launcher.check(chmod(script.path, 0o700) == 0 ? 0 : errno)
         guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
-            throw SignInError(message: "Terminal is unavailable")
+            throw SignInError(message: L10n.text("Terminal is unavailable"))
         }
         let configuration = NSWorkspace.OpenConfiguration()
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -430,11 +430,11 @@ final class Services: ObservableObject {
         while !Task.isCancelled {
             if let value = try? String(contentsOf: result, encoding: .utf8),
                let code = Int(value.trimmingCharacters(in: .whitespacesAndNewlines)) {
-                if code != 0 { throw SignInError(message: "Sign-in exited with code \(code)") }
+                if code != 0 { throw SignInError(message: L10n.format("Sign-in exited with code %ld", code)) }
                 return
             }
             if ContinuousClock.now >= deadline {
-                throw SignInError(message: "Stopped waiting for Terminal sign-in. Press Control-C in Terminal to end the sign-in command.")
+                throw SignInError(message: L10n.text("Stopped waiting for Terminal sign-in. Press Control-C in Terminal to end the sign-in command."))
             }
             await pause()
         }

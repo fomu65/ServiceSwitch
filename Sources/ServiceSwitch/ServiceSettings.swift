@@ -24,7 +24,7 @@ final class ServiceSettingsWindows {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 650, height: 430),
                                   styleMask: [.titled, .closable, .resizable],
                                   backing: .buffered, defer: false)
-            window.title = "ServiceSwitch Settings"
+            window.title = L10n.text("ServiceSwitch Settings")
             window.isReleasedWhenClosed = false
             window.contentViewController = NSHostingController(rootView: SettingsView(
                 navigation: navigation, services: services,
@@ -195,7 +195,7 @@ private struct SettingsView: View {
         .buttonStyle(.plain)
     }
 
-    private func settingsGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+    private func settingsGroup<Content: View>(_ title: LocalizedStringKey, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.headline).accessibilityAddTraits(.isHeader)
             GroupBox {
@@ -332,7 +332,7 @@ private struct ServiceHelpView: View {
         .padding(24)
     }
 
-    private func topic(_ title: String, _ detail: String) -> some View {
+    private func topic(_ title: LocalizedStringKey, _ detail: LocalizedStringKey) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.headline).accessibilityAddTraits(.isHeader)
             Text(detail)
@@ -387,7 +387,7 @@ private struct ServiceEditor: View {
 
     var body: some View {
         Form {
-            Section(existing ? "Service Settings" : "Add Service") {
+            Section(existing ? L10n.text("Service Settings") : L10n.text("Add Service")) {
                 TextField("Name", text: $service.name, prompt: Text("Development tunnel"))
                 if !existing {
                     Picker("Template", selection: Binding(get: { templateID }, set: selectTemplate)) {
@@ -430,7 +430,7 @@ private struct ServiceEditor: View {
                 }
                 Spacer()
                 Button("Cancel", action: close).keyboardShortcut(.cancelAction)
-                Button(existing ? "Save" : "Add Service") {
+                Button(existing ? L10n.text("Save") : L10n.text("Add Service")) {
                     var updated = service
                     updated.name = trimmed(updated.name)
                     updated.command = commandToSave
@@ -447,20 +447,20 @@ private struct ServiceEditor: View {
     }
 
     private var validationMessage: String? {
-        if trimmed(service.name).isEmpty { return "Enter a service name." }
+        if trimmed(service.name).isEmpty { return L10n.text("Enter a service name.") }
         if commandToSave.isEmpty {
             if let selectedTemplate {
-                return selectedTemplate.validationMessage(values: currentValues) ?? "Check the template configuration."
+                return selectedTemplate.validationMessage(values: currentValues) ?? L10n.text("Check the template configuration.")
             }
-            return "Enter a command."
+            return L10n.text("Enter a command.")
         }
         if Service.requiresExplicitServingFolder(commandToSave), trimmed(service.directory).isEmpty {
-            return "Choose a working folder for the Python file server."
+            return L10n.text("Choose a working folder for the Python file server.")
         }
         if service.usesKeychainSecret == true {
-            if keychainSecret.isEmpty && !hadKeychainSecret { return "Enter a credential to save in Keychain." }
+            if keychainSecret.isEmpty && !hadKeychainSecret { return L10n.text("Enter a credential to save in Keychain.") }
             if keychainSecret.utf8.count > 4096 || keychainSecret.utf8.contains(0) {
-                return "Use a credential of at most 4,096 bytes with no null characters."
+                return L10n.text("Use a credential of at most 4,096 bytes with no null characters.")
             }
         }
         return nil
@@ -499,7 +499,7 @@ private struct ServiceEditor: View {
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Command Preview").font(.callout)
-                    Text(commandToSave.isEmpty ? "Fill in the required fields and use ports from 1 to 65535." : commandToSave)
+                    Text(commandToSave.isEmpty ? L10n.text("Fill in the required fields and use ports from 1 to 65535.") : commandToSave)
                         .font(.system(.caption, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
@@ -511,7 +511,7 @@ private struct ServiceEditor: View {
                     }
                 }
             } else {
-                field("Command", "Enter a command", text: $service.command)
+                field(L10n.text("Command"), L10n.text("Enter a command"), text: $service.command)
             }
             Toggle("Start when ServiceSwitch opens", isOn: Binding(
                 get: { service.startsAtLogin == true },
@@ -525,14 +525,14 @@ private struct ServiceEditor: View {
             ))
             .toggleStyle(TrailingSwitchStyle())
             if service.usesKeychainSecret == true {
-                SecureField(hadKeychainSecret ? "Replace credential (optional)" : "Credential", text: $keychainSecret)
+                SecureField(hadKeychainSecret ? L10n.text("Replace credential (optional)") : L10n.text("Credential"), text: $keychainSecret)
                 Text("Service and Browser sign-in commands can read SERVICESWITCH_SECRET from their environment. For Terminal sign-in, use the tool’s own sign-in prompt.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Text("Keep passwords and tokens out of command text. Use Keychain or your CLI’s sign-in.")
                 .font(.caption).foregroundStyle(.secondary)
             Divider()
-            field("Sign-in command (optional)", "my-cli login", text: $service.authCommand)
+            field(L10n.text("Sign-in command (optional)"), "my-cli login", text: $service.authCommand)
             if !trimmed(service.authCommand).isEmpty {
                 Picker("Sign in using", selection: Binding(
                     get: { service.signInMode ?? .terminal },
@@ -549,7 +549,7 @@ private struct ServiceEditor: View {
                     Text("Use the CLI’s login command that opens a browser and waits for sign-in to finish. It can use Safari if Safari is your default browser or the CLI selects it.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                field("Sign-in check (optional)", "my-cli auth status", text: $service.authCheck)
+                field(L10n.text("Sign-in check (optional)"), "my-cli auth status", text: $service.authCheck)
             }
         }
     }
@@ -572,9 +572,9 @@ private struct ServiceEditor: View {
 
     private var folderPrompt: String {
         guard selectedTemplate?.usesProjectFolder == true else {
-            return "Home folder"
+            return L10n.text("Home folder")
         }
-        return "Project folder (defaults to home)"
+        return L10n.text("Project folder (defaults to home)")
     }
 
     private func selectTemplate(_ id: String?) {
@@ -593,7 +593,7 @@ private struct ServiceEditor: View {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.prompt = "Choose Folder"
+        panel.prompt = L10n.text("Choose Folder")
         panel.directoryURL = URL(fileURLWithPath: service.workingDirectory, isDirectory: true)
         guard let window = NSApp.keyWindow else { return }
         panel.beginSheetModal(for: window) { response in

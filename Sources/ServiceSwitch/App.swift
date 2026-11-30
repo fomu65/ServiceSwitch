@@ -65,7 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             glyph?.isTemplate = true
             button.image = glyph
         }
-        let label = health.map { "ServiceSwitch: \($0.description)" } ?? "ServiceSwitch"
+        let label = health.map { L10n.format("ServiceSwitch: %@", $0.description) } ?? "ServiceSwitch"
         button.toolTip = label
         button.setAccessibilityLabel(label)
     }
@@ -78,7 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.removeAllItems()
 
         if services.entries.isEmpty {
-            let empty = NSMenuItem(title: "No Services", action: nil, keyEquivalent: "")
+            let empty = NSMenuItem(title: L10n.text("No Services"), action: nil, keyEquivalent: "")
             empty.isEnabled = false
             menu.addItem(empty)
         } else {
@@ -90,11 +90,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 case .off, .running:
                     title = service.name
                 case .authenticating:
-                    title = "\(service.name) (Sign in in Terminal; select to stop waiting)"
+                    title = L10n.format("%@ (Sign in in Terminal; select to stop waiting)", service.name)
                 case .failed:
-                    title = "\(service.name) (Failed)"
+                    title = L10n.format("%@ (Failed)", service.name)
                 default:
-                    title = "\(service.name) (\(state.label))"
+                    title = L10n.format("%@ (%@)", service.name, state.label)
                 }
 
                 let toggle = makeItem(title, action: #selector(toggleService(_:)))
@@ -109,15 +109,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 configure.addItem(edit)
             }
             menu.addItem(.separator())
-            let settingsItem = NSMenuItem(title: "Configure Service", action: nil, keyEquivalent: "")
+            let settingsItem = NSMenuItem(title: L10n.text("Configure Service"), action: nil, keyEquivalent: "")
             settingsItem.submenu = configure
             menu.addItem(settingsItem)
         }
 
         menu.addItem(.separator())
-        menu.addItem(makeItem("Add Service…", action: #selector(addService), symbol: "plus", key: "n"))
-        menu.addItem(makeItem("Settings…", action: #selector(openSettings), symbol: "gearshape", key: ","))
-        menu.addItem(makeItem("Quit ServiceSwitch", action: #selector(quit), symbol: "power", key: "q"))
+        menu.addItem(makeItem(L10n.text("Add Service…"), action: #selector(addService), symbol: "plus", key: "n"))
+        menu.addItem(makeItem(L10n.text("Settings…"), action: #selector(openSettings), symbol: "gearshape", key: ","))
+        menu.addItem(makeItem(L10n.text("Quit ServiceSwitch"), action: #selector(quit), symbol: "power", key: "q"))
     }
 
     private func makeItem(_ title: String, action: Selector, symbol: String? = nil, key: String = "") -> NSMenuItem {

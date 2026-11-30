@@ -43,6 +43,6 @@ enum ServiceKeychain {
     }
 
     private struct KeychainError: LocalizedError {
-        var errorDescription: String? { "The service credential could not be accessed in Keychain." }
+        var errorDescription: String? { L10n.text("The service credential could not be accessed in Keychain.") }
     }
 }

@@ -84,7 +84,7 @@ enum Launcher {
             output.closeFile()
         }
         let pattern = secret.map { Data($0.utf8) } ?? Data()
-        let notice = Data("\n[ServiceSwitch log limit reached]\n".utf8)
+        let notice = Data(("\n[" + L10n.text("ServiceSwitch log limit reached") + "]\n").utf8)
         var budget = maximumLogBytes - notice.count
         var pending = Data()
 

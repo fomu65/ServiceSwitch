@@ -9,6 +9,7 @@ bin_dir=$(swift build --build-system native --sdk "$sdk" -c release --show-bin-p
 app="$PWD/dist/ServiceSwitch.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 resources="$app/Contents/Resources"
+cp -R Assets/Localizations/*.lproj "$resources/"
 cp Assets/hgc-logo.png Assets/support-qrcode.png Assets/MenuBarIcon.png Assets/MenuBarIcon@2x.png "$resources/"
 icon_info="$bin_dir/AppIcon-Info.plist"
 minimum_os=$(plutil -extract LSMinimumSystemVersion raw scripts/Info.plist)

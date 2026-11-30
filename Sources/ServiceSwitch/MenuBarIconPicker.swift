@@ -13,21 +13,31 @@ struct MenuBarIconPicker: View {
     ].filter { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil }
 
     private var selectedName: String {
-        selection == .standard ? "Default" : Self.displayName(for: selection.systemSymbol)
+        selection == .standard ? L10n.text("Default") : Self.displayName(for: selection.systemSymbol)
     }
 
     private static func displayName(for symbol: String) -> String {
         switch symbol {
-        case "cylinder": return "Database"
-        case "lock.shield": return "Secure Connection"
-        case "chevron.left.forwardslash.chevron.right": return "Code"
-        case "waveform.path": return "Waveform"
-        case "antenna.radiowaves.left.and.right": return "Radio Antenna"
-        case "point.3.connected.trianglepath.dotted": return "Connected Points"
-        case "wifi": return "Wi-Fi"
-        case "gearshape": return "Gear"
-        case "switch.2": return "Switches"
-        case "circle.grid.2x2": return "Circle Grid"
+        case "cylinder": return L10n.text("Database")
+        case "lock.shield": return L10n.text("Secure Connection")
+        case "chevron.left.forwardslash.chevron.right": return L10n.text("Code")
+        case "waveform.path": return L10n.text("Waveform")
+        case "antenna.radiowaves.left.and.right": return L10n.text("Radio Antenna")
+        case "point.3.connected.trianglepath.dotted": return L10n.text("Connected Points")
+        case "wifi": return L10n.text("Wi-Fi")
+        case "gearshape": return L10n.text("Gear")
+        case "switch.2": return L10n.text("Switches")
+        case "circle.grid.2x2": return L10n.text("Circle Grid")
+        case "terminal": return L10n.text("Terminal")
+        case "server.rack": return L10n.text("Server Rack")
+        case "network": return L10n.text("Network")
+        case "shippingbox": return L10n.text("Shipping Box")
+        case "globe": return L10n.text("Globe")
+        case "bolt": return L10n.text("Bolt")
+        case "power": return L10n.text("Power")
+        case "link": return L10n.text("Link")
+        case "cloud": return L10n.text("Cloud")
+        case "hammer": return L10n.text("Hammer")
         default:
             return symbol.split(separator: ".").map { $0.capitalized }.joined(separator: " ")
         }

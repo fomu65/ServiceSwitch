@@ -29,10 +29,10 @@ final class ServiceNotifications: NSObject, UNUserNotificationCenterDelegate {
             let content = UNMutableNotificationContent()
             switch incident {
             case .startupFailure(let reason):
-                content.title = "\(service.name) couldn’t start"
+                content.title = L10n.format("%@ couldn’t start", service.name)
                 content.body = reason
             case .unexpectedExit(let reason):
-                content.title = "\(service.name) stopped unexpectedly"
+                content.title = L10n.format("%@ stopped unexpectedly", service.name)
                 content.body = reason
             }
             content.sound = .default

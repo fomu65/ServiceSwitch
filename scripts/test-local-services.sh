@@ -9,6 +9,7 @@ trap 'exit 143' TERM
 
 swiftc -parse-as-library \
     Sources/ServiceSwitch/Launcher.swift \
+    Sources/ServiceSwitch/L10n.swift \
     Sources/ServiceSwitch/ServiceKeychain.swift \
     Sources/ServiceSwitch/Services.swift \
     Sources/ServiceSwitch/ServiceTemplate.swift \
