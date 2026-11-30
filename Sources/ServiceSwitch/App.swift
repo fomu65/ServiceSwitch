@@ -166,6 +166,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 .applying(.init(paletteColors: [control.tint])))
         symbol?.isTemplate = false
         item.image = symbol
+        if #available(macOS 27.0, *) {
+            item.preferredImageVisibility = .visible
+        }
     }
 
     func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
