@@ -108,9 +108,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             for service in visibleServices {
                 let toggle = makeItem(service.name, action: #selector(toggleService(_:)))
                 toggle.representedObject = service.id
+                toggle.view = MenuServiceRow(name: service.name, direction: menu.userInterfaceLayoutDirection) { [weak self, weak toggle] in
+                    guard let self, let toggle else { return }
+                    self.menu.cancelTracking()
+                    self.toggleService(toggle)
+                }
                 updateServiceRow(toggle, name: service.name, state: services.state(service))
                 menu.addItem(toggle)
-
             }
         }
 
@@ -161,17 +165,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let accessibilityStatus = L10n.format("%@ (%@)", displayName, state.label)
         item.setAccessibilityLabel(control.action.map { "\(accessibilityStatus) · \($0)" } ?? accessibilityStatus)
 
-        let symbol = NSImage(systemSymbolName: control.symbol, accessibilityDescription: state.label)?
-            .withSymbolConfiguration(.init(pointSize: 13, weight: .regular)
-                .applying(.init(paletteColors: [control.tint])))
-        symbol?.isTemplate = false
-        item.image = symbol
-        if #available(macOS 27.0, *) {
-            item.preferredImageVisibility = .visible
-        }
+        (item.view as? MenuServiceRow)?.update(state: state, label: item.accessibilityLabel() ?? displayName,
+                                               tooltip: item.toolTip ?? state.label)
     }
 
     func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+        for row in menu.items.compactMap({ $0.view as? MenuServiceRow }) {
+            row.isHighlighted = item?.view === row
+        }
         for row in menu.items.compactMap({ $0.view as? MenuActionRow }) {
             row.setHighlighted(item?.view === row)
         }
@@ -209,6 +210,97 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.cancelTracking()
         NSApp.terminate(nil)
     }
+}
+
+@MainActor
+private final class MenuServiceRow: NSView {
+    private let title: NSTextField
+    private let power = NSButton()
+    private let direction: NSUserInterfaceLayoutDirection
+    private let toggle: () -> Void
+    private var state: ServiceState?
+
+    var isHighlighted = false {
+        didSet {
+            title.textColor = isHighlighted ? .alternateSelectedControlTextColor : .labelColor
+            needsDisplay = true
+        }
+    }
+
+    init(name: String, direction: NSUserInterfaceLayoutDirection, toggle: @escaping () -> Void) {
+        self.title = NSTextField(labelWithString: L10n.isolate(name))
+        self.direction = direction
+        self.toggle = toggle
+        title.font = .menuFont(ofSize: 0)
+        let width = min(max(title.intrinsicContentSize.width + 78, 190), 420)
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: 38))
+        autoresizingMask = [.width]
+        title.lineBreakMode = .byTruncatingTail
+        title.alignment = direction == .rightToLeft ? .right : .left
+        title.setAccessibilityElement(false)
+        power.isBordered = false
+        power.imagePosition = .imageOnly
+        power.imageScaling = .scaleNone
+        power.target = self
+        power.action = #selector(activate)
+        power.setAccessibilityElement(true)
+        power.setAccessibilityRole(.button)
+        addSubview(title)
+        addSubview(power)
+        positionControls()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func update(state: ServiceState, label: String, tooltip: String) {
+        if self.state != state {
+            self.state = state
+            renderPowerImage()
+        }
+        power.isEnabled = state.control.action != nil
+        power.toolTip = tooltip
+        power.setAccessibilityLabel(label)
+        power.setAccessibilityValue(state.label)
+        toolTip = tooltip
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        renderPowerImage()
+    }
+
+    private func renderPowerImage() {
+        guard let state else { return }
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        power.image = ServicePowerGlyph.menuImage(
+            state: state, dark: dark, rightToLeft: direction == .rightToLeft)
+    }
+
+    override func resizeSubviews(withOldSize oldSize: NSSize) {
+        super.resizeSubviews(withOldSize: oldSize)
+        positionControls()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard isHighlighted else { return }
+        NSColor.selectedContentBackgroundColor.setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 6, yRadius: 6).fill()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if power.isEnabled && bounds.contains(convert(event.locationInWindow, from: nil)) { toggle() }
+    }
+
+    private func positionControls() {
+        let rtl = direction == .rightToLeft
+        power.frame = NSRect(x: rtl ? 8 : bounds.width - 54, y: -1, width: 46, height: 40)
+        let height = title.intrinsicContentSize.height
+        title.frame = NSRect(x: rtl ? 62 : 12, y: (bounds.height - height) / 2,
+                            width: max(0, bounds.width - 74), height: height)
+    }
+
+    @objc private func activate() { toggle() }
 }
 
 @MainActor

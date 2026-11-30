@@ -289,7 +289,7 @@ private struct SettingsView: View {
             Button {
                 services.toggle(service)
             } label: {
-                powerButtonLabel(state)
+                ServicePowerGlyph(state: state)
             }
             .buttonStyle(.plain)
             .help(Text(verbatim: L10n.format("%@ (%@)", action, state.label)))
@@ -311,39 +311,6 @@ private struct SettingsView: View {
             Button("Move Down") { move(service, by: 1) }
                 .disabled(services.entries.last?.id == service.id)
         }
-    }
-
-    private func powerButtonLabel(_ state: ServiceState) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 6)
-        let tint = Color(nsColor: state.control.tint)
-        let running = state == .running
-        let transitioning = state.isActive && !running
-        let fill = running ? Color(red: 0.09, green: 0.46, blue: 0.28) : Color.clear
-
-        return Image(systemName: "power")
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(running ? Color.white : tint)
-            .frame(width: 32, height: 26)
-            .background(fill, in: shape)
-            .overlay {
-                if !running {
-                    shape.strokeBorder(state == .off ? Color.secondary.opacity(0.55) : tint,
-                                       style: StrokeStyle(lineWidth: 1, dash: transitioning ? [3, 2] : []))
-                }
-            }
-            .overlay(alignment: .topTrailing) {
-                if case .failed = state {
-                    Text("!")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 13, height: 13)
-                        .background(Color(red: 0.72, green: 0.15, blue: 0.18), in: Circle())
-                        .alignmentGuide(.top) { $0[VerticalAlignment.center] }
-                        .alignmentGuide(.trailing) { $0[HorizontalAlignment.center] }
-                        .accessibilityHidden(true)
-                }
-            }
-            .contentShape(Rectangle())
     }
 
     private func reorderGesture(for service: Service) -> some Gesture {
@@ -890,5 +857,52 @@ private struct ServiceEditor: View {
 
     private func trimmed(_ value: String) -> String {
         value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+struct ServicePowerGlyph: View {
+    let state: ServiceState
+
+    @MainActor
+    static func menuImage(state: ServiceState, dark: Bool, rightToLeft: Bool) -> NSImage? {
+        let renderer = ImageRenderer(content: ServicePowerGlyph(state: state)
+            .padding(7)
+            .environment(\.colorScheme, dark ? .dark : .light)
+            .environment(\.layoutDirection, rightToLeft ? .rightToLeft : .leftToRight))
+        renderer.scale = 2
+        return renderer.nsImage
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 6)
+        let tint = Color(nsColor: state.control.tint)
+        let running = state == .running
+        let transitioning = state.isActive && !running
+        let fill = running ? Color(red: 0.09, green: 0.46, blue: 0.28) : Color.clear
+
+        return Image(systemName: "power")
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(running ? Color.white : tint)
+            .frame(width: 32, height: 26)
+            .background(fill, in: shape)
+            .overlay {
+                if !running {
+                    shape.strokeBorder(state == .off ? Color.secondary.opacity(0.55) : tint,
+                                       style: StrokeStyle(lineWidth: 1, dash: transitioning ? [3, 2] : []))
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if case .failed = state {
+                    Text("!")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 13, height: 13)
+                        .background(Color(red: 0.72, green: 0.15, blue: 0.18), in: Circle())
+                        .alignmentGuide(.top) { $0[VerticalAlignment.center] }
+                        .alignmentGuide(.trailing) { $0[HorizontalAlignment.center] }
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(Rectangle())
     }
 }
