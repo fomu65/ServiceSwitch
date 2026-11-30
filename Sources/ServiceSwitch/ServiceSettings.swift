@@ -505,6 +505,7 @@ private struct ServiceEditor: View {
     @State private var showsTestOutput = false
     @State private var confirmsLiveTest = false
     @State private var confirmsRemoval = false
+    @State private var showsSetupAssistant = false
     @State private var templateID: String?
     @State private var templateDrafts: [String?: Service] = [:]
     @State private var templateValues: [String: [String: String]] = [:]
@@ -527,6 +528,17 @@ private struct ServiceEditor: View {
                             }
                         }
                         .pickerStyle(.menu)
+                        if #available(macOS 26.0, *) {
+                            Button("Describe your service…") { showsSetupAssistant = true }
+                                .popover(isPresented: $showsSetupAssistant) {
+                                    ServiceSetupAssistant { suggestion in
+                                        selectTemplate(suggestion.template.id)
+                                        templateValues[suggestion.template.id, default: [:]].merge(suggestion.values) { _, proposed in proposed }
+                                        showsSetupAssistant = false
+                                    }
+                                    .environment(\.layoutDirection, L10n.isRightToLeft ? .rightToLeft : .leftToRight)
+                                }
+                        }
                     }
                 }
                 .disabled(testTask != nil)
