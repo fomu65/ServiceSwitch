@@ -134,26 +134,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         menu.addItem(.separator())
-        let actions = NSMenu(title: L10n.text("Actions"))
-        actions.userInterfaceLayoutDirection = menu.userInterfaceLayoutDirection
-        actions.addItem(makeItem(L10n.text("Add Service…"), action: #selector(addService), symbol: "plus", key: "n"))
-        actions.addItem(makeItem(L10n.text("Settings…"), action: #selector(openSettings), symbol: "gearshape", key: ","))
-        actions.addItem(makeItem(L10n.text("Quit ServiceSwitch"), action: #selector(quit), symbol: "power", key: "q"))
+        let actions = [
+            (L10n.text("Add Service…"), "plus", "n", #selector(addService)),
+            (L10n.text("Settings…"), "gearshape", ",", #selector(openSettings)),
+            (L10n.text("Quit ServiceSwitch"), "power", "q", #selector(quit))
+        ]
+        let buttons = actions.map { title, symbol, key, action in
+            let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage(),
+                                  target: self, action: action)
+            button.bezelStyle = .rounded
+            button.imagePosition = .imageOnly
+            button.toolTip = title
+            button.setAccessibilityElement(true)
+            button.setAccessibilityRole(.button)
+            button.setAccessibilityLabel(title)
+            button.setAccessibilityHelp("⌘" + key.uppercased())
 
-        let actionsItem = NSMenuItem(title: actions.title, action: nil, keyEquivalent: "")
-        actionsItem.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
-        actionsItem.image?.isTemplate = true
-        actionsItem.submenu = actions
-        menu.addItem(actionsItem)
+            let shortcut = makeItem(title, action: action, key: key)
+            shortcut.isHidden = true
+            shortcut.allowsKeyEquivalentWhenHidden = true
+            menu.addItem(shortcut)
+            return button
+        }
+
+        let footer = MenuActionRow(buttons: buttons, direction: menu.userInterfaceLayoutDirection)
+        let item = makeItem(L10n.text("Actions"), action: #selector(activateMenuAction(_:)))
+        item.view = footer
+        menu.addItem(item)
     }
 
-    private func makeItem(_ title: String, action: Selector, symbol: String? = nil, key: String = "") -> NSMenuItem {
+    func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+        for row in menu.items.compactMap({ $0.view as? MenuActionRow }) {
+            row.setHighlighted(item?.view === row)
+        }
+    }
+
+    @objc private func activateMenuAction(_ sender: NSMenuItem) {
+        (sender.view as? MenuActionRow)?.activateSelection()
+    }
+
+    private func makeItem(_ title: String, action: Selector, key: String = "") -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         item.target = self
-        if let symbol {
-            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            item.image?.isTemplate = true
-        }
         return item
     }
 
@@ -183,5 +205,98 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func quit() {
         menu.cancelTracking()
         NSApp.terminate(nil)
+    }
+}
+
+@MainActor
+private final class MenuActionRow: NSView {
+    private let buttons: [NSButton]
+    private let direction: NSUserInterfaceLayoutDirection
+    private var selection: Int?
+
+    init(buttons: [NSButton], direction: NSUserInterfaceLayoutDirection) {
+        self.buttons = buttons
+        self.direction = direction
+        super.init(frame: NSRect(x: 0, y: 0, width: 150, height: 44))
+        autoresizingMask = [.width]
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel(L10n.text("Actions"))
+        setAccessibilityChildren(buttons)
+        for button in buttons { addSubview(button) }
+        positionButtons()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func resizeSubviews(withOldSize oldSize: NSSize) {
+        super.resizeSubviews(withOldSize: oldSize)
+        positionButtons()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        positionButtons()
+        if window == nil { setHighlighted(false) }
+    }
+
+    private func positionButtons() {
+        let spacing: CGFloat = 6
+        let width: CGFloat = 40
+        let height: CGFloat = 32
+        let start = (bounds.width - CGFloat(buttons.count) * width - CGFloat(buttons.count - 1) * spacing) / 2
+        let visualOrder = direction == .rightToLeft ? Array(buttons.reversed()) : buttons
+        for (index, button) in visualOrder.enumerated() {
+            button.frame = NSRect(x: start + CGFloat(index) * (width + spacing), y: (bounds.height - height) / 2,
+                                  width: width, height: height)
+        }
+    }
+
+    func setHighlighted(_ highlighted: Bool) {
+        if highlighted {
+            select(selection ?? 0)
+            window?.makeFirstResponder(self)
+        } else {
+            select(nil)
+        }
+    }
+
+    private func select(_ index: Int?) {
+        selection = index
+        for (offset, button) in buttons.enumerated() {
+            button.contentTintColor = offset == index ? .controlAccentColor : .labelColor
+            button.layer?.borderWidth = offset == index ? 2 : 0
+        }
+        if let index {
+            let button = buttons[index]
+            button.wantsLayer = true
+            button.layer?.cornerRadius = 7
+            button.layer?.borderColor = NSColor.controlAccentColor.cgColor
+            button.layer?.borderWidth = 2
+        }
+    }
+
+    func activateSelection() {
+        buttons[selection ?? 0].performClick(nil)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard let selection, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else {
+            super.keyDown(with: event)
+            return
+        }
+        switch event.specialKey {
+        case .leftArrow, .rightArrow:
+            let movesForward = (event.specialKey == .rightArrow) == (direction == .leftToRight)
+            let next = selection + (movesForward ? 1 : -1)
+            if buttons.indices.contains(next) { select(next) }
+        case .carriageReturn, .enter:
+            activateSelection()
+        default:
+            if event.characters == " " { activateSelection() }
+            else { super.keyDown(with: event) }
+        }
     }
 }

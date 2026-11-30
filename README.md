@@ -1,6 +1,6 @@
 # ServiceSwitch
 
-ServiceSwitch runs saved CLI commands from the macOS menu bar. Open the app, click the terminal icon, then choose **Actions → Add Service…** to open the new service settings.
+ServiceSwitch runs saved CLI commands from the macOS menu bar. Open the app, click the terminal icon, then click **+** to open the new service settings.
 
 Enter the name you want to see in the menu, then choose a template. For a local website, choose the npm development server template and browse to your project folder. Click the service row to start or stop the command. Choose it under **Configure Service** to edit its settings. The settings window’s **Actions** menu opens the latest log or removes the service.
 
@@ -12,13 +12,13 @@ For CLIs that need sign-in, enter their interactive login command. If they also 
 
 ## SSH tunnels
 
-In **Actions → Add Service… → Template**, select **SSH Local Tunnel** to enter a forward directly, or **SSH from Config** to use a host alias with a forward defined in your SSH config. Fill in the connection fields and review the generated command before saving. ServiceSwitch starts the tunnel in the background without an open Terminal window and stops it when you toggle the service off.
+In **Add Service → Template**, select **SSH Local Tunnel** to enter a forward directly, or **SSH from Config** to use a host alias with a forward defined in your SSH config. Fill in the connection fields and review the generated command before saving. ServiceSwitch starts the tunnel in the background without an open Terminal window and stops it when you toggle the service off.
 
 The templates use SSH key or agent authentication and fail immediately when SSH would otherwise prompt interactively. Verify new host keys through your usual SSH workflow. If needed, add an interactive sign-in command such as ssh-add to unlock a key before the managed tunnel starts.
 
 ## Startup settings
 
-Choose **Actions → Settings…** to see all saved services and startup preferences. **Add Service** includes SSH, Kubernetes, Docker Compose, development servers, AWS SSM, and Cloud SQL templates with configuration fields and a command preview. Choose **Custom Command** to enter any foreground command directly. Reorder services with their drag handles or context menus. Use **Start on launch** next to each service to choose whether it starts when ServiceSwitch opens. Enable **Open ServiceSwitch at login** to run them automatically after signing in to macOS.
+Click the **gear** at the bottom of the menu to see all saved services and startup preferences. **Add Service** includes SSH, Kubernetes, Docker Compose, development servers, AWS SSM, and Cloud SQL templates with configuration fields and a command preview. Choose **Custom Command** to enter any foreground command directly. Reorder services with their drag handles or context menus. Use **Start on launch** next to each service to choose whether it starts when ServiceSwitch opens. Enable **Open ServiceSwitch at login** to run them automatically after signing in to macOS.
 
 ## Notifications
 
