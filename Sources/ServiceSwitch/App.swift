@@ -89,6 +89,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 switch state {
                 case .off, .running:
                     title = service.name
+                case .authenticating:
+                    title = "\(service.name) (Sign in in Terminal; select to stop waiting)"
                 case .failed:
                     title = "\(service.name) (Failed)"
                 default:
@@ -113,45 +115,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         menu.addItem(.separator())
-        menu.addItem(makeActionRow())
+        menu.addItem(makeItem("Add Service…", action: #selector(addService), symbol: "plus", key: "n"))
+        menu.addItem(makeItem("Settings…", action: #selector(openSettings), symbol: "gearshape", key: ","))
+        menu.addItem(makeItem("Quit ServiceSwitch", action: #selector(quit), symbol: "power", key: "q"))
     }
 
-    private func makeActionRow() -> NSMenuItem {
-        let item = NSMenuItem()
-        let row = NSView(frame: NSRect(x: 0, y: 0, width: 150, height: 36))
-        let buttons = NSStackView(views: [
-            actionButton("plus", label: "Add Service…", action: #selector(addService)),
-            actionButton("gearshape", label: "Settings…", action: #selector(openSettings)),
-            actionButton("power", label: "Quit ServiceSwitch", action: #selector(quit))
-        ])
-        buttons.orientation = .horizontal
-        buttons.distribution = .fillEqually
-        buttons.spacing = 8
-        buttons.translatesAutoresizingMaskIntoConstraints = false
-        row.addSubview(buttons)
-        NSLayoutConstraint.activate([
-            buttons.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 12),
-            buttons.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -12),
-            buttons.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-            buttons.heightAnchor.constraint(equalToConstant: 26)
-        ])
-        item.view = row
-        return item
-    }
-
-    private func actionButton(_ symbol: String, label: String, action: Selector) -> NSButton {
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
-            ?? NSImage(size: NSSize(width: 16, height: 16))
-        let button = NSButton(image: image, target: self, action: action)
-        button.bezelStyle = .texturedRounded
-        button.toolTip = label
-        button.setAccessibilityLabel(label)
-        return button
-    }
-
-    private func makeItem(_ title: String, action: Selector) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+    private func makeItem(_ title: String, action: Selector, symbol: String? = nil, key: String = "") -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         item.target = self
+        if let symbol {
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            item.image?.isTemplate = true
+        }
         return item
     }
 

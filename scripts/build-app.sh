@@ -17,6 +17,10 @@ xcrun actool --compile "$resources" --platform macosx --minimum-deployment-targe
 cp "$bin_dir/ServiceSwitch" "$app/Contents/MacOS/ServiceSwitch"
 cp "scripts/Info.plist" "$app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Merge \"$icon_info\"" "$app/Contents/Info.plist"
-codesign --force --sign - "$app"
+if [ -n "${SERVICESWITCH_DEVELOPER_ID:-}" ]; then
+    codesign --force --options runtime --timestamp --sign "$SERVICESWITCH_DEVELOPER_ID" "$app"
+else
+    codesign --force --sign - "$app"
+fi
 codesign --verify --strict "$app"
 printf '%s\n' "$app"

@@ -79,6 +79,7 @@ struct MenuBarIconPicker: View {
                                 }
                                 .help("\(Self.displayName(for: symbol)) (\(symbol))")
                                 .accessibilityLabel(Self.displayName(for: symbol))
+                                .accessibilityAddTraits(selection == .symbol(symbol) ? .isSelected : [])
                             }
                         }
                     }

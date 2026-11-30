@@ -48,6 +48,11 @@ struct Service: Identifiable, Codable, Equatable {
     var authCheck = ""
     var signInMode: SignInMode?
     var startsAtLogin: Bool?
+    var usesKeychainSecret: Bool?
+
+    static func requiresExplicitServingFolder(_ command: String) -> Bool {
+        command.range(of: #"^python3 -m http\.server [0-9]+ --bind 127\.0\.0\.1$"#, options: .regularExpression) != nil
+    }
 
 
     var workingDirectory: String {
@@ -145,8 +150,16 @@ final class Services: ObservableObject {
         self.reportIncident = reportIncident
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let folderFD = open(folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard folderFD >= 0 else { throw CocoaError(.fileReadNoPermission) }
+            defer { close(folderFD) }
+            var info = stat()
+            guard fstat(folderFD, &info) == 0, info.st_uid == geteuid(), fchmod(folderFD, 0o700) == 0 else {
+                throw CocoaError(.fileReadNoPermission)
+            }
             let file = folder.appending(path: "services.json")
             if FileManager.default.fileExists(atPath: file.path) {
+                guard Launcher.isOwnedRegularFile(file) else { throw CocoaError(.fileReadNoPermission) }
                 entries = try JSONDecoder().decode([Service].self, from: Data(contentsOf: file))
             }
         } catch {
@@ -165,9 +178,38 @@ final class Services: ObservableObject {
         return persist(updated)
     }
 
+    func saveEditor(_ service: Service, secret: String) -> Bool {
+        guard !loadFailed else { return false }
+        let hadCredential = entries.first { $0.id == service.id }?.usesKeychainSecret == true
+        do {
+            if service.usesKeychainSecret == true, !secret.isEmpty {
+                try ServiceKeychain.set(secret, for: service.id)
+            }
+            guard save(service) else {
+                if !hadCredential && !secret.isEmpty { try? ServiceKeychain.remove(service.id) }
+                return false
+            }
+            if hadCredential && service.usesKeychainSecret != true {
+                do { try ServiceKeychain.remove(service.id) }
+                catch { storageError = error.localizedDescription }
+            }
+            return true
+        } catch {
+            storageError = error.localizedDescription
+            return false
+        }
+    }
+
     func remove(_ service: Service) -> Bool {
         guard jobs[service.id] == nil else { return false }
-        return persist(entries.filter { $0.id != service.id })
+        guard persist(entries.filter { $0.id != service.id }) else { return false }
+        if service.usesKeychainSecret == true {
+            do { try ServiceKeychain.remove(service.id) }
+            catch { storageError = error.localizedDescription }
+        }
+        let url = log(service)
+        if Launcher.isOwnedRegularFile(url) { try? FileManager.default.removeItem(at: url) }
+        return true
     }
 
     func move(from offsets: IndexSet, to destination: Int) {
@@ -241,6 +283,11 @@ final class Services: ObservableObject {
         }
         do {
             try Task.checkCancellation()
+            if Service.requiresExplicitServingFolder(service.command),
+               service.directory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                throw SignInError(message: "Choose a working folder for the Python file server.")
+            }
+            let secret = service.usesKeychainSecret == true ? try ServiceKeychain.get(id) : nil
             var isDirectory: ObjCBool = false
             guard FileManager.default.fileExists(atPath: service.workingDirectory, isDirectory: &isDirectory),
                   isDirectory.boolValue else {
@@ -250,14 +297,14 @@ final class Services: ObservableObject {
             if !service.authCommand.isEmpty {
                 var needsAuth = true
                 if !service.authCheck.isEmpty {
-                    let status = try await execute(service.authCheck, service: service)
+                    let status = try await execute(service.authCheck, service: service, secret: secret)
                     needsAuth = status != 0
                 }
                 try Task.checkCancellation()
                 if needsAuth {
                     if service.signInMode == .browser {
                         states[id] = .browserSignIn
-                        let status = try await execute(service.authCommand, service: service)
+                        let status = try await execute(service.authCommand, service: service, secret: secret)
                         try Task.checkCancellation()
                         guard status == 0 else {
                             throw SignInError(message: "Browser sign-in failed. Check the service log.")
@@ -270,7 +317,7 @@ final class Services: ObservableObject {
             }
 
             try Task.checkCancellation()
-            let status = try await execute(service.command, service: service, showRunning: true)
+            let status = try await execute(service.command, service: service, secret: secret, showRunning: true)
             try Task.checkCancellation()
             let message: String
             if status & 0x7f == 0 {
@@ -296,10 +343,10 @@ final class Services: ObservableObject {
         }
     }
 
-    private func execute(_ command: String, service: Service, showRunning: Bool = false) async throws -> Int32 {
+    private func execute(_ command: String, service: Service, secret: String?, showRunning: Bool = false) async throws -> Int32 {
         try Task.checkCancellation()
         let id = service.id
-        let pid = try Launcher.start(command: command, directory: service.workingDirectory, log: log(service))
+        let pid = try Launcher.start(command: command, directory: service.workingDirectory, log: log(service), secret: secret)
         groups[id] = pid
         if showRunning { states[id] = .running }
         defer { groups[id] = nil }
@@ -354,14 +401,15 @@ final class Services: ObservableObject {
         let result = directory.appending(path: "result")
         let temporaryResult = directory.appending(path: "result.tmp")
         let content = """
-        #!/bin/zsh
+        #!/bin/zsh -l
         report_status() {
             print -r -- "$1" > \(Launcher.quote(temporaryResult.path)) &&
                 /bin/mv -f -- \(Launcher.quote(temporaryResult.path)) \(Launcher.quote(result.path))
         }
         trap 'report_status 130; exit 130' HUP INT TERM
         [[ -d \(Launcher.quote(directory.path)) ]] || exit 130
-        /bin/zsh -lc 'cd -- "$1" || exit; eval "$2"' ServiceSwitch \(Launcher.quote(service.workingDirectory)) \(Launcher.quote(service.authCommand))
+        cd -- \(Launcher.quote(service.workingDirectory)) || { report_status 1; exit 1; }
+        (eval \(Launcher.quote(service.authCommand)))
         exit_code=$?
         report_status "$exit_code"
         exit "$exit_code"
@@ -378,11 +426,15 @@ final class Services: ObservableObject {
                 else { continuation.resume() }
             }
         }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(300))
         while !Task.isCancelled {
             if let value = try? String(contentsOf: result, encoding: .utf8),
                let code = Int(value.trimmingCharacters(in: .whitespacesAndNewlines)) {
                 if code != 0 { throw SignInError(message: "Sign-in exited with code \(code)") }
                 return
+            }
+            if ContinuousClock.now >= deadline {
+                throw SignInError(message: "Stopped waiting for Terminal sign-in. Press Control-C in Terminal to end the sign-in command.")
             }
             await pause()
         }

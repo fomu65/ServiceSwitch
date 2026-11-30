@@ -1,10 +1,10 @@
 import ServiceManagement
 import SwiftUI
 
-private let serviceSwitchHelpURL = URL(string: "https://highgravityconsulting.com/ServiceSwitch/help/")!
+private let supportContactURL = URL(string: "https://highgravityconsulting.com/#contact")!
 
 enum SettingsPage: Hashable, Identifiable {
-    case overview, about, add, service(UUID)
+    case overview, about, help, add, service(UUID)
 
     var id: Self { self }
 }
@@ -85,7 +85,7 @@ private struct SettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack {
-                    Text("Services").font(.headline)
+                    Text("Services").font(.headline).accessibilityAddTraits(.isHeader)
                     Spacer()
                     Button {
                         navigation.sheet = .add
@@ -120,7 +120,7 @@ private struct SettingsView: View {
                 }
 
                 aboutRow
-                Link(destination: serviceSwitchHelpURL) {
+                Button { navigation.sheet = .help } label: {
                     Label("ServiceSwitch Help", systemImage: "questionmark.circle")
                 }
 
@@ -141,13 +141,16 @@ private struct SettingsView: View {
             switch page {
             case .about:
                 VStack(spacing: 0) {
-                    AboutSettings()
+                    AboutSettings(showHelp: { navigation.sheet = .help })
                     Button("Done", action: dismissSheet)
                         .keyboardShortcut(.defaultAction)
                         .padding(.bottom)
                 }
                 .frame(width: 380)
                 .fixedSize(horizontal: false, vertical: true)
+            case .help:
+                ServiceHelpView(close: dismissSheet)
+                    .frame(width: 500, height: 440)
             case .add:
                 editor(nil)
             case .service(let id):
@@ -194,7 +197,7 @@ private struct SettingsView: View {
 
     private func settingsGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline)
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
             GroupBox {
                 VStack(alignment: .leading, spacing: 8, content: content)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -222,6 +225,7 @@ private struct SettingsView: View {
             ))
             .toggleStyle(.switch)
             .controlSize(.small)
+            .accessibilityLabel("Start \(service.name) on launch")
             .help("Start \(service.name) when ServiceSwitch opens")
         }
         .dropDestination(for: String.self) { items, _ in
@@ -232,6 +236,8 @@ private struct SettingsView: View {
             services.move(from: IndexSet(integer: source), to: source < target ? target + 1 : target)
             return true
         }
+        .accessibilityAction(named: Text("Move Up")) { move(service, by: -1) }
+        .accessibilityAction(named: Text("Move Down")) { move(service, by: 1) }
         .contextMenu {
             Button("Move Up") { move(service, by: -1) }
                 .disabled(services.entries.first?.id == service.id)
@@ -258,6 +264,7 @@ private struct SettingsView: View {
 }
 
 private struct AboutSettings: View {
+    let showHelp: () -> Void
     private let companyURL = URL(string: "https://highgravityconsulting.com")!
     private let supportURL = URL(string: "https://www.paypal.com/ncp/payment/5M2SYCTCURXCU")!
 
@@ -277,7 +284,7 @@ private struct AboutSettings: View {
             }
             HStack(spacing: 16) {
                 Link("High Gravity Consulting", destination: companyURL)
-                Link("ServiceSwitch Help", destination: serviceSwitchHelpURL)
+                Button("ServiceSwitch Help", action: showHelp).buttonStyle(.link)
             }
 
             Divider().padding(.vertical, 4)
@@ -294,6 +301,42 @@ private struct AboutSettings: View {
         }
         .frame(maxWidth: .infinity)
         .padding(20)
+    }
+}
+
+private struct ServiceHelpView: View {
+    let close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("ServiceSwitch Help").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    topic("Add a service",
+                          "Choose Add Service in the menu or Settings. Pick a template or enter a command. Click the service in the menu to start or stop it.")
+                    topic("Start at login",
+                          "Enable Start on launch for the services you want and Open ServiceSwitch at login for the app.")
+                    topic("Sign in",
+                          "Use the CLI’s sign-in command and, if available, a sign-in check. For Terminal sign-in, press Control-C in Terminal to stop the sign-in command.")
+                    topic("Troubleshoot",
+                          "In Settings, choose Edit, then Actions and Open Log. Check the working folder, CLI path, and whether the required port is already in use.")
+                    Link("Contact High Gravity Consulting", destination: supportContactURL)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack {
+                Spacer()
+                Button("Done", action: close).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24)
+    }
+
+    private func topic(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            Text(detail)
+        }
     }
 }
 
@@ -333,6 +376,7 @@ private struct LaunchAtLoginControl: View {
 
 private struct ServiceEditor: View {
     @State var service: Service
+    @State private var keychainSecret = ""
     @State private var templateID: String?
     @State private var templateDrafts: [String?: Service] = [:]
     @State private var templateValues: [String: [String: String]] = [:]
@@ -363,14 +407,20 @@ private struct ServiceEditor: View {
                 Text("Command changes apply the next time you start this service.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            if let validationMessage {
+                Text(validationMessage).font(.callout).foregroundStyle(.secondary)
+            }
             if let error = services.storageError {
                 Text(error).font(.caption).foregroundStyle(.red)
             }
             HStack {
                 if existing {
                     Menu("Actions") {
-                        Button("Open Log") { NSWorkspace.shared.open(services.log(service)) }
-                            .disabled(!FileManager.default.fileExists(atPath: services.log(service).path))
+                        Button("Open Log") {
+                            let log = services.log(service)
+                            if Launcher.isOwnedRegularFile(log) { NSWorkspace.shared.open(log) }
+                        }
+                        .disabled(!Launcher.isOwnedRegularFile(services.log(service)))
                         Button("Remove Service", role: .destructive) {
                             if services.remove(service) { close() }
                         }
@@ -387,13 +437,37 @@ private struct ServiceEditor: View {
                     updated.directory = trimmed(updated.directory)
                     updated.authCommand = trimmed(updated.authCommand)
                     updated.authCheck = trimmed(updated.authCheck)
-                    if services.save(updated) { saved(updated) }
+                    if services.saveEditor(updated, secret: keychainSecret) { saved(updated) }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(trimmed(service.name).isEmpty || commandToSave.isEmpty)
+                .disabled(validationMessage != nil)
             }
         }
         .formStyle(.grouped)
+    }
+
+    private var validationMessage: String? {
+        if trimmed(service.name).isEmpty { return "Enter a service name." }
+        if commandToSave.isEmpty {
+            if let selectedTemplate {
+                return selectedTemplate.validationMessage(values: currentValues) ?? "Check the template configuration."
+            }
+            return "Enter a command."
+        }
+        if Service.requiresExplicitServingFolder(commandToSave), trimmed(service.directory).isEmpty {
+            return "Choose a working folder for the Python file server."
+        }
+        if service.usesKeychainSecret == true {
+            if keychainSecret.isEmpty && !hadKeychainSecret { return "Enter a credential to save in Keychain." }
+            if keychainSecret.utf8.count > 4096 || keychainSecret.utf8.contains(0) {
+                return "Use a credential of at most 4,096 bytes with no null characters."
+            }
+        }
+        return nil
+    }
+
+    private var hadKeychainSecret: Bool {
+        services.entries.first { $0.id == service.id }?.usesKeychainSecret == true
     }
 
     private var configuration: some View {
@@ -406,7 +480,7 @@ private struct ServiceEditor: View {
                 HStack {
                     TextField("Working folder", text: $service.directory, prompt: Text(folderPrompt))
                         .labelsHidden()
-                    Button("Browse…", action: chooseDirectory)
+                    Button("Browse…", action: chooseDirectory).accessibilityLabel("Browse for working folder")
                 }
             }
             if let template = selectedTemplate {
@@ -445,6 +519,19 @@ private struct ServiceEditor: View {
             ))
             .toggleStyle(TrailingSwitchStyle())
             Divider()
+            Toggle("Use a Keychain credential", isOn: Binding(
+                get: { service.usesKeychainSecret == true },
+                set: { service.usesKeychainSecret = $0 }
+            ))
+            .toggleStyle(TrailingSwitchStyle())
+            if service.usesKeychainSecret == true {
+                SecureField(hadKeychainSecret ? "Replace credential (optional)" : "Credential", text: $keychainSecret)
+                Text("Service and Browser sign-in commands can read SERVICESWITCH_SECRET from their environment. For Terminal sign-in, use the tool’s own sign-in prompt.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Text("Keep passwords and tokens out of command text. Use Keychain or your CLI’s sign-in.")
+                .font(.caption).foregroundStyle(.secondary)
+            Divider()
             field("Sign-in command (optional)", "my-cli login", text: $service.authCommand)
             if !trimmed(service.authCommand).isEmpty {
                 Picker("Sign in using", selection: Binding(
@@ -453,6 +540,10 @@ private struct ServiceEditor: View {
                 )) {
                     Text("Terminal").tag(SignInMode.terminal)
                     Text("Browser").tag(SignInMode.browser)
+                }
+                if service.signInMode != .browser {
+                    Text("Stopping the service stops waiting for Terminal sign-in. To stop the sign-in command itself, press Control-C in Terminal.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 if service.signInMode == .browser {
                     Text("Use the CLI’s login command that opens a browser and waits for sign-in to finish. It can use Safari if Safari is your default browser or the CLI selects it.")
@@ -493,6 +584,7 @@ private struct ServiceEditor: View {
         var configuration = templateDrafts[id] ?? Service()
         configuration.id = service.id
         configuration.name = service.name
+        configuration.usesKeychainSecret = service.usesKeychainSecret
         service = configuration
     }
 

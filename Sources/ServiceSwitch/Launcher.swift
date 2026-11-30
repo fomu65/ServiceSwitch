@@ -2,11 +2,32 @@ import Darwin
 import Foundation
 
 enum Launcher {
-    static func start(command: String, directory: String, log: URL) throws -> pid_t {
+    private static let maximumLogBytes = 1_048_576
+
+    static func start(command: String, directory: String, log: URL, secret: String? = nil) throws -> pid_t {
         let shell = "/bin/zsh"
-        let arguments = [shell, "-lc", "cd -- \"$1\" || exit; eval \"$2\"", "ServiceSwitch", directory, command]
+        let arguments = [shell, "-lc", "cd -- \"$1\" || exit; command_text=$(<&9); exec 9<&-; eval \"$command_text\"",
+                         "ServiceSwitch", directory]
         let argv = arguments.map { strdup($0) } + [nil]
         defer { argv.forEach { free($0) } }
+
+        let commandFile = try makePrivateFile(beside: log, prefix: "command")
+        defer { commandFile.handle.closeFile() }
+        try check(unlink(commandFile.url.path) == 0 ? 0 : errno)
+        try commandFile.handle.write(contentsOf: Data(command.utf8))
+        try commandFile.handle.seek(toOffset: 0)
+        let commandFD = fcntl(commandFile.handle.fileDescriptor, F_DUPFD_CLOEXEC, 10)
+        guard commandFD >= 0 else { throw posixError(errno) }
+        defer { close(commandFD) }
+
+        if let info = try existingFileInfo(log), !isPrivateRegularFile(info) {
+            throw posixError(EACCES)
+        }
+        let logFile = try makePrivateFile(beside: log, prefix: "log")
+        defer { try? FileManager.default.removeItem(at: logFile.url) }
+        try check(rename(logFile.url.path, log.path) == 0 ? 0 : errno)
+        let output = Pipe()
+        defer { output.fileHandleForWriting.closeFile() }
 
         var actions: posix_spawn_file_actions_t?
         var attributes: posix_spawnattr_t?
@@ -14,19 +35,92 @@ enum Launcher {
         defer { posix_spawn_file_actions_destroy(&actions) }
         try check(posix_spawnattr_init(&attributes))
         defer { posix_spawnattr_destroy(&attributes) }
-        try check(posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP)))
+        try check(posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT)))
         try check(posix_spawnattr_setpgroup(&attributes, 0))
         try check(posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0))
-        try check(posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, log.path, O_WRONLY | O_CREAT | O_TRUNC, 0o600))
+        try check(posix_spawn_file_actions_adddup2(&actions, output.fileHandleForWriting.fileDescriptor, STDOUT_FILENO))
         try check(posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO))
+        try check(posix_spawn_file_actions_adddup2(&actions, commandFD, 9))
+
+        var environment = ProcessInfo.processInfo.environment
+        environment["SERVICESWITCH_SECRET"] = secret
+        let envp = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        defer { envp.forEach { free($0) } }
 
         var pid: pid_t = 0
-        try check(posix_spawn(&pid, shell, &actions, &attributes, argv, environ))
+        try check(posix_spawn(&pid, shell, &actions, &attributes, argv, envp))
+        DispatchQueue.global(qos: .utility).async {
+            drain(output.fileHandleForReading, to: logFile.handle, secret: secret)
+        }
         return pid
     }
 
+    static func isOwnedRegularFile(_ url: URL) -> Bool {
+        guard let info = try? existingFileInfo(url) else { return false }
+        return isPrivateRegularFile(info)
+    }
+
+    private static func existingFileInfo(_ url: URL) throws -> stat? {
+        var info = stat()
+        if lstat(url.path, &info) == 0 { return info }
+        if errno == ENOENT { return nil }
+        throw posixError(errno)
+    }
+
+    private static func isPrivateRegularFile(_ info: stat) -> Bool {
+        info.st_mode & S_IFMT == S_IFREG && info.st_uid == geteuid() && info.st_nlink == 1
+    }
+
+    private static func makePrivateFile(beside url: URL, prefix: String) throws -> (url: URL, handle: FileHandle) {
+        var path = Array(url.deletingLastPathComponent().appending(path: ".\(prefix)-XXXXXX").path.utf8CString)
+        let fd = mkstemp(&path)
+        guard fd >= 0 else { throw posixError(errno) }
+        return (URL(fileURLWithPath: String(cString: path)), FileHandle(fileDescriptor: fd, closeOnDealloc: true))
+    }
+
+    private static func drain(_ input: FileHandle, to output: FileHandle, secret: String?) {
+        defer {
+            input.closeFile()
+            output.closeFile()
+        }
+        let pattern = secret.map { Data($0.utf8) } ?? Data()
+        let notice = Data("\n[ServiceSwitch log limit reached]\n".utf8)
+        var budget = maximumLogBytes - notice.count
+        var pending = Data()
+
+        func append(_ data: Data) {
+            guard budget > 0, !data.isEmpty else { return }
+            let count = min(budget, data.count)
+            try? output.write(contentsOf: data.prefix(count))
+            budget -= count
+            if budget == 0 { try? output.write(contentsOf: notice) }
+        }
+
+        while let chunk = try? input.read(upToCount: 8192), !chunk.isEmpty {
+            guard budget > 0 else { continue }
+            if pattern.isEmpty {
+                append(chunk)
+                continue
+            }
+            pending.append(chunk)
+            while let match = pending.range(of: pattern) {
+                append(pending.prefix(upTo: match.lowerBound))
+                append(Data("[REDACTED]".utf8))
+                pending.removeSubrange(pending.startIndex..<match.upperBound)
+            }
+            let safeCount = max(0, pending.count - pattern.count + 1)
+            append(pending.prefix(safeCount))
+            pending.removeFirst(safeCount)
+        }
+        append(pending)
+    }
+
     static func check(_ code: Int32) throws {
-        if code != 0 { throw NSError(domain: NSPOSIXErrorDomain, code: Int(code)) }
+        if code != 0 { throw posixError(code) }
+    }
+
+    private static func posixError(_ code: Int32) -> NSError {
+        NSError(domain: NSPOSIXErrorDomain, code: Int(code))
     }
 
     static func quote(_ value: String) -> String {

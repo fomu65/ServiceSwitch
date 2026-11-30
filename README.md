@@ -4,9 +4,9 @@ ServiceSwitch runs saved CLI commands from the macOS menu bar. Open the app, cli
 
 Enter the name you want to see in the menu, then choose a template. For a local website, choose the npm development server template and browse to your project folder. Click the service row to start or stop the command. Choose it under **Configure Service** to edit its settings. The settings window’s **Actions** menu opens the latest log or removes the service.
 
-Use a foreground command. ServiceSwitch tracks that process and stops its process group when you switch it off or quit. It uses a zsh login shell, so command paths can be configured in your login shell files. A blank working directory uses your home folder.
+Use a foreground command. The Python Static File Server template requires a working folder. ServiceSwitch tracks that process and stops its process group when you switch it off or quit. It uses a zsh login shell, so command paths can be configured in your login shell files. A blank working directory uses your home folder.
 
-For CLIs that need sign-in, enter their interactive login command. If they also have a status command, enter it as the sign-in check. A zero exit code skips sign-in. Otherwise, ServiceSwitch runs the sign-in command and starts the service after it exits successfully. Choose **Terminal** for prompts or **Browser** for a CLI login command that opens a browser and waits for the authentication callback. The CLI selects the browser, which is typically the macOS default. With no check, sign-in runs on each start. Turning the switch off while signing in cancels the pending service start. Use Control-C in Terminal to end an active sign-in command.
+For CLIs that need sign-in, enter their interactive login command. If they also have a status command, enter it as the sign-in check. A zero exit code skips sign-in. Otherwise, ServiceSwitch runs the sign-in command and starts the service after it exits successfully. Choose **Terminal** for prompts or **Browser** for a CLI login command that opens a browser and waits for the authentication callback. The CLI selects the browser, which is typically the macOS default. With no check, sign-in runs on each start. Turning the switch off while signing in cancels the pending service start. Use Control-C in Terminal to end an active sign-in command. ServiceSwitch stops waiting after five minutes.
 
 “Running” indicates the foreground process is alive. Use the command’s own output to confirm when it is ready to accept connections.
 
@@ -38,3 +38,13 @@ Use `./scripts/test-local-services.sh ssh` to run an individual family. Other se
 ## Build locally
 
 Run `./scripts/build-app.sh` with the Swift toolchain available. Open `dist/ServiceSwitch.app`. The app supports macOS 13 and later and the local build targets the current Mac’s architecture.
+
+## Credentials and logs
+
+Edit a service and enable **Use a Keychain credential** to store one credential in the macOS Keychain. Reference the `SERVICESWITCH_SECRET` environment variable in service commands, sign-in checks, and Browser sign-in commands. For Terminal sign-in, use your CLI’s normal prompt or authentication. Existing commands are still editable. If one contains a credential, move it to Keychain or your CLI’s credential store and remove it from the command.
+
+Service logs are capped at 1 MiB and replaced on each command phase. The exact Keychain credential is redacted from captured output. Output that encodes or transforms a credential can still contain sensitive data.
+
+## Distribute a release
+
+Run `./scripts/build-release.sh` with `SERVICESWITCH_DEVELOPER_ID` set to a Developer ID Application identity and `SERVICESWITCH_NOTARY_PROFILE` set to an existing notarytool Keychain profile. The script signs with the hardened runtime, submits for notarization, staples and verifies the result, and produces `dist/ServiceSwitch.zip`.

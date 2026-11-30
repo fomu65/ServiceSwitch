@@ -6,6 +6,7 @@ struct TemplateField: Identifiable {
     var placeholder = ""
     var initial = ""
     var choices: [String] = []
+    var required = true
 }
 
 struct ServiceTemplate: Identifiable {
@@ -22,6 +23,27 @@ struct ServiceTemplate: Identifiable {
             return !argument.isEmpty && argument.unicodeScalars.allSatisfy { safe.contains($0) }
                 ? argument : Launcher.quote(argument)
         }.joined(separator: " ")
+    }
+
+    func validationMessage(values: [String: String]) -> String? {
+        for field in fields {
+            let value = values[field.id] ?? ""
+            if value.isEmpty {
+                if field.required { return "Fill in \(field.label)." }
+                continue
+            }
+            if ["local", "remote"].contains(field.id), Self.port(value) == nil {
+                return "\(field.label) must be between 1 and 65,535."
+            }
+            if field.id == "instance", value.split(separator: ":").count != 3 {
+                return "Enter the instance connection name as project:region:instance."
+            }
+            if ["host", "workload", "script", "target", "instance"].contains(field.id)
+                || (field.id == "destination" && id == "ssh-local") {
+                if Self.operand(value) == nil { return "Check the value for \(field.label)." }
+            }
+        }
+        return nil
     }
 
     func awsLogin(values: [String: String]) -> String? {
@@ -53,8 +75,8 @@ struct ServiceTemplate: Identifiable {
             return ssh + ["-L", "127.0.0.1:\(local):\(target):\(remote)", "--", host]
         },
         Self(id: "kubernetes", name: "Kubernetes Port Forward",
-             fields: [.init(id: "context", label: "Context (optional)", placeholder: "Current context"),
-                      .init(id: "namespace", label: "Namespace (optional)", placeholder: "Current namespace"),
+             fields: [.init(id: "context", label: "Context (optional)", placeholder: "Current context", required: false),
+                      .init(id: "namespace", label: "Namespace (optional)", placeholder: "Current namespace", required: false),
                       .init(id: "workload", label: "Workload", placeholder: "service/my-service"), localPort, remotePort]) { values in
             guard let target = operand(values["workload"]), let local = port(values["local"]),
                   let remote = port(values["remote"]) else { return nil }
@@ -62,8 +84,8 @@ struct ServiceTemplate: Identifiable {
                 + ["port-forward", "--address=127.0.0.1", "--", target, "\(local):\(remote)"]
         },
         Self(id: "compose", name: "Docker Compose", usesProjectFolder: true,
-             fields: [.init(id: "file", label: "Compose file (optional)", placeholder: "compose.yaml"),
-                      .init(id: "profile", label: "Profile (optional)")]) { values in
+             fields: [.init(id: "file", label: "Compose file (optional)", placeholder: "compose.yaml", required: false),
+                      .init(id: "profile", label: "Profile (optional)", required: false)]) { values in
             ["docker", "compose"] + option("--file", values["file"]) + option("--profile", values["profile"]) + ["up"]
         },
         Self(id: "javascript", name: "JavaScript Development Server", usesProjectFolder: true,
@@ -80,10 +102,10 @@ struct ServiceTemplate: Identifiable {
         },
         Self(id: "aws", name: "AWS SSM Port Forward",
              guidance: "Requires the AWS CLI and Session Manager plugin. Leave destination host blank to forward to a port on the managed target.",
-             fields: [.init(id: "profile", label: "AWS profile (optional)", placeholder: "Default profile"),
-                      .init(id: "region", label: "Region (optional)", placeholder: "Configured region"),
+             fields: [.init(id: "profile", label: "AWS profile (optional)", placeholder: "Default profile", required: false),
+                      .init(id: "region", label: "Region (optional)", placeholder: "Configured region", required: false),
                       .init(id: "target", label: "Managed target", placeholder: "i-0123456789abcdef0"),
-                      .init(id: "destination", label: "Destination host (optional)"), localPort, remotePort]) { values in
+                      .init(id: "destination", label: "Destination host (optional)", required: false), localPort, remotePort]) { values in
             guard let target = operand(values["target"]), let local = port(values["local"]),
                   let remote = port(values["remote"]) else { return nil }
             var parameters = ["localPortNumber": [local], "portNumber": [remote]]
