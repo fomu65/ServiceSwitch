@@ -75,10 +75,35 @@ private struct SettingsHeightKey: PreferenceKey {
     }
 }
 
+private struct ServiceRowFrames: PreferenceKey {
+    static let defaultValue: [UUID: CGRect] = [:]
+
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue()) { _, newest in newest }
+    }
+}
+
 private struct SettingsView: View {
     @Environment(\.layoutDirection) private var layoutDirection
     @ObservedObject var navigation: SettingsNavigation
     @ObservedObject var services: Services
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @GestureState private var draggedService: UUID?
+    @State private var rowFrames: [UUID: CGRect] = [:]
+    @State private var dragStartFrames: [UUID: CGRect] = [:]
+    @State private var dragDestination: Int?
+
+    private var displayedServices: [Service] {
+        var entries = services.entries
+        if let draggedService, let dragDestination,
+           let source = entries.firstIndex(where: { $0.id == draggedService }),
+           entries.indices.contains(dragDestination) {
+            let entry = entries.remove(at: source)
+            entries.insert(entry, at: dragDestination)
+        }
+        return entries
+    }
 
     let fitHeight: (CGFloat) -> Void
 
@@ -101,12 +126,28 @@ private struct SettingsView: View {
                                 .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        ForEach(services.entries) { service in
-                            if service.id != services.entries.first?.id { Divider() }
-                            serviceRow(service)
+                        ForEach(displayedServices) { service in
+                            VStack(spacing: 8) {
+                                if service.id != displayedServices.first?.id { Divider() }
+                                serviceRow(service)
+                            }
+                            .background {
+                                GeometryReader { proxy in
+                                    Color.clear.preference(key: ServiceRowFrames.self,
+                                                           value: [service.id: proxy.frame(in: .global)])
+                                }
+                            }
                         }
                     }
                     .frame(maxWidth: .infinity)
+                    .onPreferenceChange(ServiceRowFrames.self) { rowFrames = $0 }
+                    .onChange(of: draggedService) { id in
+                        if id == nil {
+                            dragStartFrames = [:]
+                            dragDestination = nil
+                        }
+                    }
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: displayedServices.map(\.id))
                 }
 
                 settingsGroup("Menu Bar") {
@@ -223,7 +264,8 @@ private struct SettingsView: View {
                     .foregroundStyle(.secondary)
                     .padding(4)
                     .help("Drag to reorder")
-                    .draggable(service.id.uuidString)
+                    .contentShape(Rectangle())
+                    .gesture(reorderGesture(for: service))
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 3) {
@@ -256,13 +298,11 @@ private struct SettingsView: View {
             .accessibilityLabel(Text(verbatim: L10n.format("%@ (%@)", action, L10n.isolate(service.name))))
             .disabled(indicator.action == nil)
         }
-        .dropDestination(for: String.self) { items, _ in
-            guard let item = items.first, let id = UUID(uuidString: item),
-                  let source = services.entries.firstIndex(where: { $0.id == id }),
-                  let target = services.entries.firstIndex(where: { $0.id == service.id }),
-                  source != target else { return false }
-            services.move(from: IndexSet(integer: source), to: source < target ? target + 1 : target)
-            return true
+        .background {
+            if draggedService == service.id {
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color.accentColor.opacity(0.12))
+            }
         }
         .accessibilityAction(named: Text("Move Up")) { move(service, by: -1) }
         .accessibilityAction(named: Text("Move Down")) { move(service, by: 1) }
@@ -272,6 +312,26 @@ private struct SettingsView: View {
             Button("Move Down") { move(service, by: 1) }
                 .disabled(services.entries.last?.id == service.id)
         }
+    }
+
+    private func reorderGesture(for service: Service) -> some Gesture {
+        DragGesture(minimumDistance: 4, coordinateSpace: .global)
+            .updating($draggedService) { _, id, _ in id = service.id }
+            .onChanged { drag in
+                if dragStartFrames.isEmpty { dragStartFrames = rowFrames }
+                guard let start = dragStartFrames[service.id] else { return }
+                let center = start.midY + drag.translation.height
+                dragDestination = services.entries.filter { entry in
+                    guard entry.id != service.id, let frame = dragStartFrames[entry.id] else { return false }
+                    return frame.midY < center
+                }.count
+            }
+            .onEnded { _ in
+                guard let target = dragDestination,
+                      let source = services.entries.firstIndex(where: { $0.id == service.id }),
+                      services.entries.indices.contains(target), source != target else { return }
+                services.move(from: IndexSet(integer: source), to: target > source ? target + 1 : target)
+            }
     }
 
     private func move(_ service: Service, by direction: Int) {
