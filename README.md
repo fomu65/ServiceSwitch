@@ -22,6 +22,12 @@ The templates use SSH key or agent authentication and fail immediately when SSH 
 
 Click the **gear** at the bottom of the menu to see all saved services and startup preferences. **Add Service** includes SSH, Kubernetes, Docker Compose, development servers, AWS SSM, and Cloud SQL templates with configuration fields and a command preview. Choose **Custom Command** to enter any foreground command directly. Reorder services with their drag handles or context menus. Use **Start on launch** in each service’s editor to choose whether it starts when ServiceSwitch opens. Enable **Open ServiceSwitch at login** to run them automatically after signing in to macOS.
 
+## Shortcuts
+
+Search for ServiceSwitch in the Shortcuts action library. **Start Service**, **Stop Service**, **Restart Service**, and **Get Service Status** select a saved service and return a status you can branch on. Hidden services are available, and a saved selection follows the service after a rename.
+
+Start and Stop are idempotent. Restart first waits for shutdown. Start can return **Starting**, and Stop or Restart can return **Stopping**, if the operation is still in progress after a brief wait. If restart returns **Stopping**, wait for **Off** before starting the service. Unattended starts use the configured sign-in check when present and return **Sign-in Required** when interactive login is needed. Start the service from ServiceSwitch to complete interactive sign-in. **Running** means the command process is alive.
+
 ## Notifications
 
 Allow notifications when macOS prompts. ServiceSwitch reports failed automatic starts and unexpected exits of managed commands. Stopping a service or quitting ServiceSwitch is silent. For a connection such as SSH, the alert is triggered when the CLI exits. If the CLI stays running through an outage, that outage does not trigger an alert.

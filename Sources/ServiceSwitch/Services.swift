@@ -62,13 +62,13 @@ struct Service: Identifiable, Codable, Equatable {
 }
 
 enum ServiceState: Equatable {
-    case off, starting, checking, authenticating, browserSignIn, running, stopping
+    case off, starting, checking, authenticating, browserSignIn, signInRequired, running, stopping
     case failed(String)
 
     var isActive: Bool {
         switch self {
         case .starting, .checking, .authenticating, .browserSignIn, .running, .stopping: return true
-        case .off, .failed: return false
+        case .off, .failed, .signInRequired: return false
         }
     }
 
@@ -77,6 +77,7 @@ enum ServiceState: Equatable {
         case .off: return ("circle", .systemGray, L10n.text("Start"))
         case .running: return ("checkmark.circle.fill", .systemGreen, L10n.text("Stop"))
         case .failed: return ("exclamationmark.circle.fill", .systemRed, L10n.text("Retry"))
+        case .signInRequired: return ("exclamationmark.circle.fill", .systemOrange, L10n.text("Start"))
         case .stopping: return ("clock.fill", .systemOrange, nil)
         case .starting, .checking, .authenticating, .browserSignIn:
             return ("clock.fill", .systemOrange, L10n.text("Cancel"))
@@ -90,6 +91,7 @@ enum ServiceState: Equatable {
         case .checking: return L10n.text("Checking sign-in")
         case .authenticating: return L10n.text("Sign in in Terminal")
         case .browserSignIn: return L10n.text("Sign in in your browser")
+        case .signInRequired: return L10n.text("Sign-in Required")
         case .running: return L10n.text("Running")
         case .stopping: return L10n.text("Stopping")
         case .failed(let message): return message
@@ -259,22 +261,52 @@ final class Services: ObservableObject {
     func log(_ service: Service) -> URL { folder.appending(path: "\(service.id).log") }
 
     func toggle(_ service: Service) {
-        let id = service.id
-        if let job = jobs[id] {
-            if states[id] != .stopping {
-                states[id] = .stopping
-                stopDeadlines[id] = Date().addingTimeInterval(2)
-                if let pid = groups[id] { kill(-pid, SIGTERM) }
-                job.cancel()
-            }
-            return
+        if jobs[service.id] != nil {
+            requestStop(service.id)
+        } else {
+            start(service, automatic: false)
         }
-        start(service, automatic: false)
     }
 
-    private func start(_ service: Service, automatic: Bool) {
+    private func requestStop(_ id: UUID) {
+        guard let job = jobs[id] else {
+            states[id] = .off
+            return
+        }
+        guard states[id] != .stopping else { return }
+        states[id] = .stopping
+        stopDeadlines[id] = Date().addingTimeInterval(2)
+        if let pid = groups[id] { kill(-pid, SIGTERM) }
+        job.cancel()
+    }
+
+    func stopFromShortcut(_ service: Service) async throws -> ServiceState {
+        try Task.checkCancellation()
+        requestStop(service.id)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while state(service) == .stopping, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        return state(service)
+    }
+
+    func startFromShortcut(_ service: Service) async throws -> ServiceState {
+        try Task.checkCancellation()
+        if jobs[service.id] == nil {
+            start(service, automatic: false, allowsInteractiveSignIn: false)
+        }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while [.starting, .checking].contains(state(service)), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        return state(service)
+    }
+
+    private func start(_ service: Service, automatic: Bool, allowsInteractiveSignIn: Bool = true) {
         states[service.id] = service.authCommand.isEmpty ? .starting : .checking
-        jobs[service.id] = Task { await run(service, automatic: automatic) }
+        jobs[service.id] = Task {
+            await run(service, automatic: automatic, allowsInteractiveSignIn: allowsInteractiveSignIn)
+        }
     }
 
     func startConfiguredServices() {
@@ -288,7 +320,7 @@ final class Services: ObservableObject {
         groups.values.forEach { kill(-$0, SIGKILL) }
     }
 
-    private func run(_ service: Service, automatic: Bool) async {
+    private func run(_ service: Service, automatic: Bool, allowsInteractiveSignIn: Bool) async {
         let id = service.id
         defer {
             jobs[id] = nil
@@ -296,12 +328,14 @@ final class Services: ObservableObject {
         }
         do {
             let secret = service.usesKeychainSecret == true ? try ServiceKeychain.get(id) : nil
-            try await prepare(service, secret: secret)
+            try await prepare(service, secret: secret, allowsInteractiveSignIn: allowsInteractiveSignIn)
             let status = try await execute(service.command, service: service, secret: secret, showRunning: true)
             try Task.checkCancellation()
             let message = exitMessage(status)
             states[id] = .failed(message)
             reportIncident(service, .unexpectedExit(message))
+        } catch is InteractiveSignInRequired {
+            states[id] = .signInRequired
         } catch {
             if Task.isCancelled || error is CancellationError {
                 states[id] = .off
@@ -366,7 +400,7 @@ final class Services: ObservableObject {
 
     }
 
-    private func prepare(_ service: Service, secret: String?,
+    private func prepare(_ service: Service, secret: String?, allowsInteractiveSignIn: Bool = true,
                          testPhase: ((ServiceState) -> Void)? = nil,
                          output: ((String) -> Void)? = nil) async throws {
         let id = service.id
@@ -380,6 +414,7 @@ final class Services: ObservableObject {
             }
             try Task.checkCancellation()
             if needsAuth {
+                guard allowsInteractiveSignIn else { throw InteractiveSignInRequired() }
                 if service.signInMode == .browser {
                     states[id] = .browserSignIn
                     testPhase?(.browserSignIn)
@@ -525,6 +560,8 @@ final class Services: ObservableObject {
         throw CancellationError()
     }
 }
+
+private struct InteractiveSignInRequired: Error {}
 
 private struct SignInError: LocalizedError {
     let message: String

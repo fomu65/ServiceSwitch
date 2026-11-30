@@ -5,7 +5,7 @@ import Combine
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let notifications = ServiceNotifications()
-    private lazy var services = Services(reportIncident: notifications.post)
+    private(set) lazy var services = Services(reportIncident: notifications.post)
     private let settings = ServiceSettingsWindows()
     private let menu = NSMenu()
     private var statusItem: NSStatusItem?
