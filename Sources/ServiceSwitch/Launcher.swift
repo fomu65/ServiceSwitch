@@ -1,10 +1,32 @@
 import Darwin
 import Foundation
+import os
 
 enum Launcher {
+    final class OutputCapture: Sendable {
+        private let completed = OSAllocatedUnfairLock(initialState: false)
+
+        var isComplete: Bool { completed.withLock { $0 } }
+
+        func finish() { completed.withLock { $0 = true } }
+        private let bytes = OSAllocatedUnfairLock(initialState: Data())
+
+        func append(_ data: Data) {
+            bytes.withLock {
+                $0.append(data)
+                if $0.count > 12_288 { $0.removeFirst($0.count - 12_288) }
+            }
+        }
+
+        var text: String {
+            bytes.withLock { String(decoding: $0, as: UTF8.self) }
+        }
+    }
+
     private static let maximumLogBytes = 1_048_576
 
-    static func start(command: String, directory: String, log: URL, secret: String? = nil) throws -> pid_t {
+    static func start(command: String, directory: String, log: URL, secret: String? = nil,
+                      capture: OutputCapture? = nil) throws -> pid_t {
         let shell = "/bin/zsh"
         let arguments = [shell, "-lc", "cd -- \"$1\" || exit; command_text=$(<&9); exec 9<&-; eval \"$command_text\"",
                          "ServiceSwitch", directory]
@@ -50,7 +72,8 @@ enum Launcher {
         var pid: pid_t = 0
         try check(posix_spawn(&pid, shell, &actions, &attributes, argv, envp))
         DispatchQueue.global(qos: .utility).async {
-            drain(output.fileHandleForReading, to: logFile.handle, secret: secret)
+            defer { capture?.finish() }
+            drain(output.fileHandleForReading, to: logFile.handle, secret: secret, capture: capture)
         }
         return pid
     }
@@ -78,7 +101,7 @@ enum Launcher {
         return (URL(fileURLWithPath: String(cString: path)), FileHandle(fileDescriptor: fd, closeOnDealloc: true))
     }
 
-    private static func drain(_ input: FileHandle, to output: FileHandle, secret: String?) {
+    private static func drain(_ input: FileHandle, to output: FileHandle, secret: String?, capture: OutputCapture?) {
         defer {
             input.closeFile()
             output.closeFile()
@@ -91,7 +114,9 @@ enum Launcher {
         func append(_ data: Data) {
             guard budget > 0, !data.isEmpty else { return }
             let count = min(budget, data.count)
-            try? output.write(contentsOf: data.prefix(count))
+            let written = data.prefix(count)
+            try? output.write(contentsOf: written)
+            capture?.append(written)
             budget -= count
             if budget == 0 { try? output.write(contentsOf: notice) }
         }

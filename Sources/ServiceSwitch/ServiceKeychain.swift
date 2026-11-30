@@ -11,11 +11,18 @@ enum ServiceKeychain {
     }
 
     static func get(_ id: UUID) throws -> String {
+        guard let secret = try getIfPresent(id) else { throw KeychainError() }
+        return secret
+    }
+
+    static func getIfPresent(_ id: UUID) throws -> String? {
         var request = query(id)
         request[kSecReturnData as String] = true
         request[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
-        try check(SecItemCopyMatching(request as CFDictionary, &result))
+        let status = SecItemCopyMatching(request as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        try check(status)
         guard let data = result as? Data, let secret = String(data: data, encoding: .utf8) else {
             throw KeychainError()
         }

@@ -468,6 +468,10 @@ private struct ServiceEditor: View {
     @State private var testTask: Task<Void, Never>?
     @State private var testMessage: String?
     @State private var testPassed = false
+    @State private var testPhase: ServiceState = .starting
+    @State private var testOutput = ""
+    @State private var showsTestOutput = false
+    @State private var confirmsLiveTest = false
     @State private var confirmsRemoval = false
     @State private var templateID: String?
     @State private var templateDrafts: [String?: Service] = [:]
@@ -523,6 +527,27 @@ private struct ServiceEditor: View {
                     Label(testMessage, systemImage: testPassed ? "checkmark.circle" : "exclamationmark.circle")
                         .foregroundStyle(testPassed ? Color.secondary : Color.red)
                 }
+                if testTask != nil {
+                    Text(verbatim: testPhase == .running ? L10n.text("Checking startup…") : testPhase.label)
+                        .foregroundStyle(.secondary)
+                    if testPhase == .authenticating {
+                        Text("To end the sign-in command, press Control-C in Terminal.")
+                            .font(.caption)
+                    }
+                }
+                if !testOutput.isEmpty {
+                    Button("View Test Output") { showsTestOutput = true }
+                        .popover(isPresented: $showsTestOutput) {
+                            ScrollView {
+                                Text(verbatim: testOutput)
+                                    .font(.system(.caption, design: .monospaced))
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(12)
+                            }
+                            .frame(width: 450, height: 220)
+                        }
+                }
                 if let validationMessage {
                     Text(validationMessage).font(.callout).foregroundStyle(.secondary)
                 }
@@ -554,10 +579,16 @@ private struct ServiceEditor: View {
                     Spacer()
                     if let testTask {
                         ProgressView().controlSize(.small).accessibilityLabel("Testing…")
-                        Button("Stop Test") { testTask.cancel() }
+                        Button(testPhase == .authenticating ? L10n.text("Stop Waiting") : L10n.text("Stop Test")) {
+                            testTask.cancel()
+                        }
                     } else {
-                        Button("Test") { startTest() }
-                            .disabled(validationMessage != nil)
+                        Menu("Test") {
+                            Button("Check Configuration") { checkDraft() }
+                            Button("Run Live Test…") { confirmsLiveTest = true }
+                        }
+                        .fixedSize()
+                        .disabled(validationMessage != nil)
                     }
                     Button("Cancel", action: close).keyboardShortcut(.cancelAction)
                     Button(existing ? L10n.text("Save") : L10n.text("Add Service")) {
@@ -578,8 +609,13 @@ private struct ServiceEditor: View {
         } message: {
             Text(verbatim: service.name)
         }
-        .onChange(of: draft) { _ in testMessage = nil }
-        .onChange(of: keychainSecret) { _ in testMessage = nil }
+        .confirmationDialog("Run Live Test?", isPresented: $confirmsLiveTest, titleVisibility: .visible) {
+            Button("Run Live Test") { startTest() }
+        } message: {
+            Text("This runs the draft’s real sign-in and service commands with its configured credentials and working folder. Changes made by those commands can persist after the test. For tools such as Docker Compose, use a disposable project.")
+        }
+        .onChange(of: draft) { _ in clearTestResult() }
+        .onChange(of: keychainSecret) { _ in clearTestResult() }
         .onDisappear { testTask?.cancel() }
     }
 
@@ -593,16 +629,37 @@ private struct ServiceEditor: View {
         return updated
     }
 
+    private func clearTestResult() {
+        testMessage = nil
+        testOutput = ""
+    }
+
+    private func checkDraft() {
+        clearTestResult()
+        do {
+            try services.checkConfiguration(draft)
+            testPassed = true
+            testMessage = L10n.text("Configuration checked. No commands were run.")
+        } catch {
+            testPassed = false
+            testMessage = error.localizedDescription
+        }
+    }
+
     private func startTest() {
         let sample = draft
         let secret = keychainSecret
-        testMessage = nil
+        clearTestResult()
+        testPhase = .starting
         testTask = Task { @MainActor in
             defer { testTask = nil }
             do {
-                try await services.test(sample, secret: secret)
+                try await services.test(sample, secret: secret, phase: { testPhase = $0 }, output: { output in
+                    if !testOutput.isEmpty { testOutput += "\n\n" }
+                    testOutput += output
+                })
                 testPassed = true
-                testMessage = L10n.text("The command stayed running for 3 seconds.")
+                testMessage = L10n.text("Startup check passed. The command stayed running for 3 seconds.")
             } catch {
                 if Task.isCancelled { return }
                 testPassed = false

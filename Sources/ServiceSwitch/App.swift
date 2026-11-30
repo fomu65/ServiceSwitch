@@ -157,7 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let displayName = L10n.isolate(name)
         item.title = displayName
         item.isEnabled = control.action != nil
-        item.toolTip = state.label
+        item.toolTip = control.action.map { L10n.format("%@ (%@)", $0, state.label) } ?? state.label
         let accessibilityStatus = L10n.format("%@ (%@)", displayName, state.label)
         item.setAccessibilityLabel(control.action.map { "\(accessibilityStatus) · \($0)" } ?? accessibilityStatus)
 

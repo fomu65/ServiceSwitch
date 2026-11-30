@@ -194,11 +194,18 @@ final class Services: ObservableObject {
         guard !loadFailed else { return false }
         let hadCredential = entries.first { $0.id == service.id }?.usesKeychainSecret == true
         do {
-            if service.usesKeychainSecret == true, !secret.isEmpty {
-                try ServiceKeychain.set(secret, for: service.id)
-            }
+            let replacesCredential = service.usesKeychainSecret == true && !secret.isEmpty
+            let previous = replacesCredential ? try ServiceKeychain.getIfPresent(service.id) : nil
+            if replacesCredential { try ServiceKeychain.set(secret, for: service.id) }
             guard save(service) else {
-                if !hadCredential && !secret.isEmpty { try? ServiceKeychain.remove(service.id) }
+                if replacesCredential {
+                    do {
+                        if let previous { try ServiceKeychain.set(previous, for: service.id) }
+                        else { try ServiceKeychain.remove(service.id) }
+                    } catch {
+                        storageError = L10n.text("Save failed and the previous Keychain state could not be restored.")
+                    }
+                }
                 return false
             }
             if hadCredential && service.usesKeychainSecret != true {
@@ -312,7 +319,9 @@ final class Services: ObservableObject {
     }
 
     // A draft gets its own process group and log, even when editing a saved service.
-    func test(_ draft: Service, secret input: String) async throws {
+    func test(_ draft: Service, secret input: String,
+              phase: @escaping (ServiceState) -> Void = { _ in },
+              output: @escaping (String) -> Void = { _ in }) async throws {
         guard !loadFailed else { throw CocoaError(.fileReadNoPermission) }
         var sample = draft
         sample.id = UUID()
@@ -329,8 +338,10 @@ final class Services: ObservableObject {
         } else {
             secret = nil
         }
-        try await prepare(sample, secret: secret, testing: true)
-        let status = try await execute(sample.command, service: sample, secret: secret, sampleDuration: .seconds(3))
+        phase(sample.authCommand.isEmpty ? .starting : .checking)
+        try await prepare(sample, secret: secret, testPhase: phase, output: output)
+        phase(.running)
+        let status = try await execute(sample.command, service: sample, secret: secret, sampleDuration: .seconds(3), output: output)
         try Task.checkCancellation()
         if let status { throw SignInError(message: exitMessage(status)) }
     }
@@ -342,9 +353,7 @@ final class Services: ObservableObject {
         return L10n.format("Stopped by signal %d", status & 0x7f)
     }
 
-    private func prepare(_ service: Service, secret: String?, testing: Bool = false) async throws {
-        let id = service.id
-        try Task.checkCancellation()
+    func checkConfiguration(_ service: Service) throws {
         if Service.requiresExplicitServingFolder(service.command),
            service.directory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw SignInError(message: L10n.text("Choose a working folder for the Python file server."))
@@ -355,23 +364,33 @@ final class Services: ObservableObject {
             throw CocoaError(.fileNoSuchFile, userInfo: [NSLocalizedDescriptionKey: L10n.text("Working directory unavailable")])
         }
 
+    }
+
+    private func prepare(_ service: Service, secret: String?,
+                         testPhase: ((ServiceState) -> Void)? = nil,
+                         output: ((String) -> Void)? = nil) async throws {
+        let id = service.id
+        try Task.checkCancellation()
+        try checkConfiguration(service)
         if !service.authCommand.isEmpty {
             var needsAuth = true
             if !service.authCheck.isEmpty {
-                let status = try await execute(service.authCheck, service: service, secret: secret)
+                let status = try await execute(service.authCheck, service: service, secret: secret, output: output)
                 needsAuth = status != 0
             }
             try Task.checkCancellation()
             if needsAuth {
                 if service.signInMode == .browser {
                     states[id] = .browserSignIn
-                    let status = try await execute(service.authCommand, service: service, secret: secret)
+                    testPhase?(.browserSignIn)
+                    let status = try await execute(service.authCommand, service: service, secret: secret, output: output)
                     try Task.checkCancellation()
                     guard status == 0 else {
-                        throw SignInError(message: testing ? L10n.text("Browser sign-in failed.") : L10n.text("Browser sign-in failed. Check the service log."))
+                        throw SignInError(message: testPhase != nil ? L10n.text("Browser sign-in failed.") : L10n.text("Browser sign-in failed. Check the service log."))
                     }
                 } else {
                     states[id] = .authenticating
+                    testPhase?(.authenticating)
                     try await authenticate(service)
                 }
             }
@@ -380,16 +399,20 @@ final class Services: ObservableObject {
         try Task.checkCancellation()
     }
 
-    private func execute(_ command: String, service: Service, secret: String?, showRunning: Bool = false) async throws -> Int32 {
-        let result = try await execute(command, service: service, secret: secret, showRunning: showRunning, sampleDuration: nil)
+    private func execute(_ command: String, service: Service, secret: String?, showRunning: Bool = false,
+                         output: ((String) -> Void)? = nil) async throws -> Int32 {
+        let result = try await execute(command, service: service, secret: secret, showRunning: showRunning, sampleDuration: nil, output: output)
         return result ?? 0
     }
 
     private func execute(_ command: String, service: Service, secret: String?,
-                         showRunning: Bool = false, sampleDuration: Duration?) async throws -> Int32? {
+                         showRunning: Bool = false, sampleDuration: Duration?,
+                         output: ((String) -> Void)? = nil) async throws -> Int32? {
         try Task.checkCancellation()
         let id = service.id
-        let pid = try Launcher.start(command: command, directory: service.workingDirectory, log: log(service), secret: secret)
+        let capture = output.map { _ in Launcher.OutputCapture() }
+        let pid = try Launcher.start(command: command, directory: service.workingDirectory,
+                                     log: log(service), secret: secret, capture: capture)
         groups[id] = pid
         if showRunning { states[id] = .running }
         defer { groups[id] = nil }
@@ -423,6 +446,13 @@ final class Services: ObservableObject {
         var status: Int32 = 0
         while waitpid(pid, &status, 0) == -1 {
             if errno != EINTR { try Launcher.check(errno) }
+        }
+        groups[id] = nil
+        if let output, let capture {
+            let deadline = ContinuousClock.now.advanced(by: .milliseconds(350))
+            while !capture.isComplete, ContinuousClock.now < deadline { await pause() }
+            let text = capture.text
+            if !text.isEmpty { output(text) }
         }
         return observedSample ? nil : status
     }
