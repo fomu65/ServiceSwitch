@@ -62,12 +62,7 @@ private struct SettingsView: View {
             }
 
             Section("Menu Bar") {
-                Picker("ServiceSwitch icon", selection: $services.menuBarIcon) {
-                    ForEach(MenuBarIcon.allCases, id: \.self) { icon in
-                        Label(icon.label, systemImage: icon.symbol).tag(icon)
-                    }
-                }
-                .pickerStyle(.menu)
+                MenuBarIconPicker(selection: $services.menuBarIcon)
                 Toggle("Show service status in menu bar icon", isOn: $services.showsMenuBarStatus)
                     .toggleStyle(.switch)
             }

@@ -5,32 +5,36 @@ enum SignInMode: String, Codable {
     case terminal, browser
 }
 
-enum MenuBarIcon: String, CaseIterable {
-    case terminal, server, network, database, tunnel, container, web, code
+enum MenuBarIcon: Equatable {
+    case standard
+    case symbol(String)
 
-    var label: String {
-        switch self {
-        case .terminal: return "Terminal"
-        case .server: return "Server"
-        case .network: return "Network"
-        case .database: return "Database"
-        case .tunnel: return "Secure Connection"
-        case .container: return "Container"
-        case .web: return "Web"
-        case .code: return "Code"
+    init(storedValue: String?) {
+        let legacySymbols = [
+            "server": "server.rack", "network": "network", "database": "cylinder",
+            "tunnel": "lock.shield", "container": "shippingbox", "web": "globe",
+            "code": "chevron.left.forwardslash.chevron.right"
+        ]
+        guard let storedValue else { self = .standard; return }
+        let name = storedValue.hasPrefix("symbol:") ? String(storedValue.dropFirst(7)) : legacySymbols[storedValue]
+        if let name, NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil {
+            self = .symbol(name)
+        } else {
+            self = .standard
         }
     }
 
-    var symbol: String {
+    var storedValue: String {
         switch self {
-        case .terminal: return "terminal"
-        case .server: return "server.rack"
-        case .network: return "network"
-        case .database: return "cylinder"
-        case .tunnel: return "lock.shield"
-        case .container: return "shippingbox"
-        case .web: return "globe"
-        case .code: return "chevron.left.forwardslash.chevron.right"
+        case .standard: return "terminal"
+        case .symbol(let name): return "symbol:\(name)"
+        }
+    }
+
+    var systemSymbol: String {
+        switch self {
+        case .standard: return "terminal"
+        case .symbol(let name): return name
         }
     }
 }
@@ -118,7 +122,7 @@ final class Services: ObservableObject {
     }
 
     @Published var menuBarIcon: MenuBarIcon {
-        didSet { preferences.set(menuBarIcon.rawValue, forKey: Self.menuBarIconKey) }
+        didSet { preferences.set(menuBarIcon.storedValue, forKey: Self.menuBarIconKey) }
     }
 
     private static let menuBarIconKey = "menuBarIcon"
@@ -137,7 +141,7 @@ final class Services: ObservableObject {
         self.folder = folder
         self.preferences = preferences
         showsMenuBarStatus = preferences.object(forKey: Self.menuBarStatusKey) as? Bool ?? true
-        menuBarIcon = preferences.string(forKey: Self.menuBarIconKey).flatMap(MenuBarIcon.init(rawValue:)) ?? .terminal
+        menuBarIcon = MenuBarIcon(storedValue: preferences.string(forKey: Self.menuBarIconKey))
         self.reportIncident = reportIncident
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

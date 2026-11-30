@@ -41,8 +41,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func updateStatusIcon(_ icon: MenuBarIcon, health: MenuBarHealth?) {
         guard let button = statusItem?.button else { return }
-        let glyph = (icon == .terminal ? NSImage(named: "MenuBarIcon") : nil)
-            ?? NSImage(systemSymbolName: icon.symbol, accessibilityDescription: nil)?
+        let glyph = (icon == .standard ? NSImage(named: "MenuBarIcon") : nil)
+            ?? NSImage(systemSymbolName: icon.systemSymbol, accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
         let color: NSColor?
         switch health {
