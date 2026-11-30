@@ -235,11 +235,6 @@ private struct SettingsView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: indicator.symbol)
-                .foregroundStyle(Color(nsColor: indicator.tint))
-                .frame(width: 16)
-                .help(Text(verbatim: state.label))
-                .accessibilityHidden(true)
             Button {
                 navigation.sheet = .service(service.id)
             } label: {
@@ -254,8 +249,10 @@ private struct SettingsView: View {
             } label: {
                 Label(action, systemImage: "power")
                     .labelStyle(.iconOnly)
+                    .foregroundStyle(Color(nsColor: indicator.tint))
             }
-            .help(Text(verbatim: action))
+            .help(Text(verbatim: L10n.format("%@ (%@)", action, state.label)))
+            .accessibilityValue(Text(verbatim: state.label))
             .accessibilityLabel(Text(verbatim: L10n.format("%@ (%@)", action, L10n.isolate(service.name))))
             .disabled(indicator.action == nil)
         }
