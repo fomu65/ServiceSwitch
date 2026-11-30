@@ -1,6 +1,8 @@
 import ServiceManagement
 import SwiftUI
 
+private let serviceSwitchHelpURL = URL(string: "https://highgravityconsulting.com/ServiceSwitch/help/")!
+
 enum SettingsPage: Hashable, Identifiable {
     case overview, about, add, service(UUID)
 
@@ -117,8 +119,17 @@ private struct SettingsView: View {
                     LaunchAtLoginControl()
                 }
 
-                Button("About ServiceSwitch") { navigation.sheet = .about }
-                    .buttonStyle(.link)
+                HStack {
+                    Button {
+                        navigation.sheet = .about
+                    } label: {
+                        Label("About ServiceSwitch", systemImage: "info.circle")
+                    }
+                    Spacer()
+                    Link(destination: serviceSwitchHelpURL) {
+                        Label("ServiceSwitch Help", systemImage: "questionmark.circle")
+                    }
+                }
 
                 if let error = services.storageError {
                     Text(error).foregroundStyle(.red)
@@ -239,7 +250,10 @@ private struct AboutSettings: View {
             if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
                 Text("Version \(version)").foregroundStyle(.secondary)
             }
-            Link("High Gravity Consulting", destination: companyURL)
+            HStack(spacing: 16) {
+                Link("High Gravity Consulting", destination: companyURL)
+                Link("ServiceSwitch Help", destination: serviceSwitchHelpURL)
+            }
 
             Divider().padding(.vertical, 4)
             Link("Support ServiceSwitch with PayPal", destination: supportURL)
