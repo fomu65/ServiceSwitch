@@ -5,12 +5,11 @@ enum SignInMode: String, Codable {
     case terminal, browser
 }
 
-enum ServiceIcon: String, CaseIterable, Codable {
-    case none, terminal, server, network, database, tunnel, container, web, code
+enum MenuBarIcon: String, CaseIterable {
+    case terminal, server, network, database, tunnel, container, web, code
 
     var label: String {
         switch self {
-        case .none: return "None"
         case .terminal: return "Terminal"
         case .server: return "Server"
         case .network: return "Network"
@@ -22,9 +21,8 @@ enum ServiceIcon: String, CaseIterable, Codable {
         }
     }
 
-    var symbol: String? {
+    var symbol: String {
         switch self {
-        case .none: return nil
         case .terminal: return "terminal"
         case .server: return "server.rack"
         case .network: return "network"
@@ -46,7 +44,6 @@ struct Service: Identifiable, Codable, Equatable {
     var authCheck = ""
     var signInMode: SignInMode?
     var startsAtLogin: Bool?
-    var menuIcon: ServiceIcon?
 
 
     var workingDirectory: String {
@@ -120,6 +117,11 @@ final class Services: ObservableObject {
         didSet { preferences.set(showsMenuBarStatus, forKey: Self.menuBarStatusKey) }
     }
 
+    @Published var menuBarIcon: MenuBarIcon {
+        didSet { preferences.set(menuBarIcon.rawValue, forKey: Self.menuBarIconKey) }
+    }
+
+    private static let menuBarIconKey = "menuBarIcon"
     private static let menuBarStatusKey = "showsMenuBarStatus"
     private let preferences: UserDefaults
     private let folder: URL
@@ -135,6 +137,7 @@ final class Services: ObservableObject {
         self.folder = folder
         self.preferences = preferences
         showsMenuBarStatus = preferences.object(forKey: Self.menuBarStatusKey) as? Bool ?? true
+        menuBarIcon = preferences.string(forKey: Self.menuBarIconKey).flatMap(MenuBarIcon.init(rawValue:)) ?? .terminal
         self.reportIncident = reportIncident
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

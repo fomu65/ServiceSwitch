@@ -25,12 +25,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.autoenablesItems = false
         item.menu = menu
         statusItem = item
-        statusObservation = services.$entries.combineLatest(services.$states, services.$showsMenuBarStatus)
-            .map { entries, states, showsStatus in
-                showsStatus ? MenuBarHealth(entries: entries, states: states) : nil
+        statusObservation = services.$entries
+            .combineLatest(services.$states, services.$showsMenuBarStatus, services.$menuBarIcon)
+            .map { entries, states, showsStatus, icon in
+                (icon, showsStatus ? MenuBarHealth(entries: entries, states: states) : nil)
             }
-            .removeDuplicates()
-            .sink { [weak self] health in self?.updateStatusIcon(health) }
+            .removeDuplicates(by: { $0.0 == $1.0 && $0.1 == $1.1 })
+            .sink { [weak self] icon, health in self?.updateStatusIcon(icon, health: health) }
         notifications.install()
         if services.entries.contains(where: { $0.startsAtLogin == true }) {
             notifications.prepare()
@@ -38,10 +39,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         services.startConfiguredServices()
     }
 
-    private func updateStatusIcon(_ health: MenuBarHealth?) {
+    private func updateStatusIcon(_ icon: MenuBarIcon, health: MenuBarHealth?) {
         guard let button = statusItem?.button else { return }
-        let glyph = NSImage(named: "MenuBarIcon")
-            ?? NSImage(systemSymbolName: "apple.terminal", accessibilityDescription: nil)
+        let glyph = (icon == .terminal ? NSImage(named: "MenuBarIcon") : nil)
+            ?? NSImage(systemSymbolName: icon.symbol, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
         let color: NSColor?
         switch health {
         case nil, .idle: color = nil
@@ -53,7 +55,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             button.image = NSImage(size: NSSize(width: 24, height: 20), flipped: false) { bounds in
                 color.setFill()
                 NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 5, yRadius: 5).fill()
-                glyph.draw(in: NSRect(x: 3, y: 1, width: 18, height: 18))
+                let scale = min(18 / glyph.size.width, 18 / glyph.size.height)
+                let size = NSSize(width: glyph.size.width * scale, height: glyph.size.height * scale)
+                glyph.draw(in: NSRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
+                                      width: size.width, height: size.height))
                 return true
             }
         } else {
@@ -91,11 +96,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
 
                 let toggle = makeItem(title, action: #selector(toggleService(_:)))
-                if let symbol = service.menuIcon?.symbol {
-                    let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-                    image?.isTemplate = true
-                    toggle.image = image
-                }
                 toggle.representedObject = service.id
                 toggle.state = state.isActive ? .on : .off
                 toggle.isEnabled = state != .stopping

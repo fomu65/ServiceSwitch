@@ -62,6 +62,12 @@ private struct SettingsView: View {
             }
 
             Section("Menu Bar") {
+                Picker("ServiceSwitch icon", selection: $services.menuBarIcon) {
+                    ForEach(MenuBarIcon.allCases, id: \.self) { icon in
+                        Label(icon.label, systemImage: icon.symbol).tag(icon)
+                    }
+                }
+                .pickerStyle(.menu)
                 Toggle("Show service status in menu bar icon", isOn: $services.showsMenuBarStatus)
                     .toggleStyle(.switch)
             }
@@ -112,13 +118,7 @@ private struct SettingsView: View {
                     .draggable(service.id.uuidString)
                     .accessibilityHidden(true)
             }
-            Group {
-                if let symbol = service.menuIcon?.symbol {
-                    Label(service.name, systemImage: symbol)
-                } else {
-                    Text(service.name)
-                }
-            }
+            Text(service.name)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Toggle("Start on launch", isOn: Binding(
                 get: { services.entries.first { $0.id == service.id }?.startsAtLogin == true },
@@ -248,18 +248,6 @@ private struct ServiceEditor: View {
         Form {
             Section(existing ? "Service Settings" : "Add Service") {
                 TextField("Name", text: $service.name, prompt: Text("Development tunnel"))
-                Picker("Menu bar icon", selection: Binding(
-                    get: { service.menuIcon ?? ServiceIcon.none },
-                    set: { service.menuIcon = $0 == .none ? nil : $0 }
-                )) {
-                    ForEach(ServiceIcon.allCases, id: \.self) { icon in
-                        if let symbol = icon.symbol {
-                            Label(icon.label, systemImage: symbol).tag(icon)
-                        } else {
-                            Text(icon.label).tag(icon)
-                        }
-                    }
-                }
                 if !existing {
                     Picker("Template", selection: Binding(get: { templateID }, set: selectTemplate)) {
                         Text("Custom Command").tag(nil as String?)
@@ -408,7 +396,6 @@ private struct ServiceEditor: View {
         var configuration = templateDrafts[id] ?? Service()
         configuration.id = service.id
         configuration.name = service.name
-        configuration.menuIcon = service.menuIcon
         service = configuration
     }
 
