@@ -39,11 +39,6 @@ final class ServiceSettingsWindows {
         if page != .overview { navigation.sheet = page }
     }
 
-    func confirmRemoval(of service: Service, services: Services) {
-        show(.overview, services: services)
-        navigation.serviceToRemove = service
-    }
-
     private func fitHeight(_ height: CGFloat) {
         guard let window, let screen = window.screen ?? NSScreen.main, height.isFinite else { return }
         let visible = screen.visibleFrame.insetBy(dx: 0, dy: 16)
@@ -226,6 +221,16 @@ private struct SettingsView: View {
 
     private func serviceRow(_ service: Service) -> some View {
         HStack(spacing: 12) {
+            Button {
+                navigation.sheet = .service(service.id)
+            } label: {
+                Label("Edit", systemImage: "pencil")
+                    .labelStyle(.iconOnly)
+            }
+            .accessibilityLabel("Edit \(service.name)")
+            .help("Edit")
+            Text(service.name)
+                .frame(maxWidth: .infinity, alignment: .leading)
             if services.entries.count > 1 {
                 Image(systemName: "line.3.horizontal")
                     .foregroundStyle(.secondary)
@@ -234,18 +239,6 @@ private struct SettingsView: View {
                     .draggable(service.id.uuidString)
                     .accessibilityHidden(true)
             }
-            Text(service.name)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Edit") { navigation.sheet = .service(service.id) }
-                .accessibilityLabel("Edit \(service.name)")
-            Toggle("Start on launch", isOn: Binding(
-                get: { services.entries.first { $0.id == service.id }?.startsAtLogin == true },
-                set: { services.setStartsAtLogin($0, for: service.id) }
-            ))
-            .toggleStyle(.switch)
-            .controlSize(.small)
-            .accessibilityLabel("Start \(service.name) on launch")
-            .help("Start \(service.name) when ServiceSwitch opens")
             Button {
                 navigation.serviceToRemove = service
             } label: {
@@ -255,6 +248,14 @@ private struct SettingsView: View {
             .accessibilityLabel(Text(verbatim: L10n.format("%@ (%@)", L10n.text("Remove Service"), L10n.isolate(service.name))))
             .help("Remove Service")
             .disabled(services.state(service).isActive)
+            Toggle("Start on launch", isOn: Binding(
+                get: { services.entries.first { $0.id == service.id }?.startsAtLogin == true },
+                set: { services.setStartsAtLogin($0, for: service.id) }
+            ))
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .accessibilityLabel("Start \(service.name) on launch")
+            .help("Start \(service.name) when ServiceSwitch opens")
         }
         .dropDestination(for: String.self) { items, _ in
             guard let item = items.first, let id = UUID(uuidString: item),
