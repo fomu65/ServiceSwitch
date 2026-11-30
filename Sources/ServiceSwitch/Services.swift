@@ -72,6 +72,17 @@ enum ServiceState: Equatable {
         }
     }
 
+    var control: (symbol: String, tint: NSColor, action: String?) {
+        switch self {
+        case .off: return ("circle", .systemGray, L10n.text("Start"))
+        case .running: return ("checkmark.circle.fill", .systemGreen, L10n.text("Stop"))
+        case .failed: return ("exclamationmark.circle.fill", .systemRed, L10n.text("Retry"))
+        case .stopping: return ("clock.fill", .systemOrange, nil)
+        case .starting, .checking, .authenticating, .browserSignIn:
+            return ("clock.fill", .systemOrange, L10n.text("Cancel"))
+        }
+    }
+
     var label: String {
         switch self {
         case .off: return L10n.text("Off")

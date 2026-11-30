@@ -211,15 +211,8 @@ private struct SettingsView: View {
 
     private func serviceRow(_ service: Service) -> some View {
         let state = services.state(service)
-        let indicator: (symbol: String, tint: Color, action: String)
-        switch state {
-        case .off: indicator = ("circle", .secondary, "Start")
-        case .running: indicator = ("checkmark.circle.fill", .green, "Stop")
-        case .failed: indicator = ("exclamationmark.circle.fill", .red, "Retry")
-        case .stopping: indicator = ("clock.fill", .orange, "Stop")
-        case .starting, .checking, .authenticating, .browserSignIn:
-            indicator = ("clock.fill", .orange, "Cancel")
-        }
+        let indicator = state.control
+        let action = indicator.action ?? state.label
         let summary = [
             service.showsInMenuBar == false ? L10n.text("Hidden from menu bar") : nil,
             service.startsAtLogin == true ? L10n.text("Start on launch") : nil
@@ -255,13 +248,13 @@ private struct SettingsView: View {
                     .accessibilityHidden(true)
             }
             Image(systemName: indicator.symbol)
-                .foregroundStyle(indicator.tint)
+                .foregroundStyle(Color(nsColor: indicator.tint))
                 .frame(width: 16)
                 .help(Text(verbatim: state.label))
                 .accessibilityHidden(true)
-            Button(L10n.text(indicator.action)) { services.toggle(service) }
-                .accessibilityLabel(Text(verbatim: L10n.format("%@ (%@)", L10n.text(indicator.action), L10n.isolate(service.name))))
-                .disabled(state == .stopping)
+            Button(action) { services.toggle(service) }
+                .accessibilityLabel(Text(verbatim: L10n.format("%@ (%@)", action, L10n.isolate(service.name))))
+                .disabled(indicator.action == nil)
         }
         .dropDestination(for: String.self) { items, _ in
             guard let item = items.first, let id = UUID(uuidString: item),

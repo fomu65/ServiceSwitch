@@ -153,31 +153,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func updateServiceRow(_ item: NSMenuItem, name: String, state: ServiceState) {
-        let color: NSColor
-        let status: String
-        let action: String?
-        switch state {
-        case .off:
-            (color, status, action) = (.systemGray, state.label, L10n.text("Start"))
-        case .running:
-            (color, status, action) = (.systemGreen, state.label, L10n.text("Stop"))
-        case .failed:
-            (color, status, action) = (.systemRed, L10n.text("Failed"), L10n.text("Retry"))
-        case .stopping:
-            (color, status, action) = (.systemOrange, state.label, nil)
-        case .starting, .checking, .authenticating, .browserSignIn:
-            (color, status, action) = (.systemOrange, state.label, L10n.text("Cancel"))
-        }
-
-        let title = L10n.format("%@ (%@)", L10n.isolate(name), status)
-        item.title = action.map { "\(title) · \($0)" } ?? title
-        item.isEnabled = action != nil
+        let control = state.control
+        let displayName = L10n.isolate(name)
+        item.title = control.action.map { "\(displayName) · \($0)" } ?? displayName
+        item.isEnabled = control.action != nil
         item.toolTip = state.label
-        item.image = NSImage(size: NSSize(width: 12, height: 12), flipped: false) { bounds in
-            color.setFill()
-            NSBezierPath(ovalIn: bounds.insetBy(dx: 2, dy: 2)).fill()
-            return true
-        }
+        let accessibilityStatus = L10n.format("%@ (%@)", displayName, state.label)
+        item.setAccessibilityLabel(control.action.map { "\(accessibilityStatus) · \($0)" } ?? accessibilityStatus)
+
+        let symbol = NSImage(systemSymbolName: control.symbol, accessibilityDescription: state.label)?
+            .withSymbolConfiguration(.init(pointSize: 13, weight: .regular)
+                .applying(.init(paletteColors: [control.tint])))
+        symbol?.isTemplate = false
+        item.image = symbol
     }
 
     func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
