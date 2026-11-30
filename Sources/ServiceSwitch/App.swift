@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 
 @main
 @MainActor
@@ -8,6 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let settings = ServiceSettingsWindows()
     private let menu = NSMenu()
     private var statusItem: NSStatusItem?
+    private var statusObservation: AnyCancellable?
+    private var statusHealth: MenuBarHealth?
 
     static func main() {
         let app = NSApplication.shared
@@ -19,21 +22,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        let icon = NSImage(named: "MenuBarIcon")
-            ?? NSImage(systemSymbolName: "apple.terminal", accessibilityDescription: "ServiceSwitch")
-        icon?.isTemplate = true
-        item.button?.image = icon
-        item.button?.setAccessibilityLabel("ServiceSwitch")
-        item.button?.toolTip = "ServiceSwitch"
         menu.delegate = self
         menu.autoenablesItems = false
         item.menu = menu
         statusItem = item
+        statusObservation = services.$entries.combineLatest(services.$states).sink { [weak self] entries, states in
+            self?.updateStatusIcon(MenuBarHealth(entries: entries, states: states))
+        }
         notifications.install()
         if services.entries.contains(where: { $0.startsAtLogin == true }) {
             notifications.prepare()
         }
         services.startConfiguredServices()
+    }
+
+    private func updateStatusIcon(_ health: MenuBarHealth) {
+        guard statusHealth != health, let button = statusItem?.button else { return }
+        statusHealth = health
+        let glyph = NSImage(named: "MenuBarIcon")
+            ?? NSImage(systemSymbolName: "apple.terminal", accessibilityDescription: nil)
+        let color: NSColor?
+        switch health {
+        case .idle: color = nil
+        case .healthy: color = NSColor(srgbRed: 0.39, green: 0.88, blue: 0.59, alpha: 1)
+        case .attention: color = NSColor(srgbRed: 1, green: 0.82, blue: 0.37, alpha: 1)
+        case .failed: color = NSColor(srgbRed: 1, green: 0.46, blue: 0.44, alpha: 1)
+        }
+        if let glyph, let color {
+            button.image = NSImage(size: NSSize(width: 24, height: 20), flipped: false) { bounds in
+                color.setFill()
+                NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 5, yRadius: 5).fill()
+                glyph.draw(in: NSRect(x: 3, y: 1, width: 18, height: 18))
+                return true
+            }
+        } else {
+            glyph?.isTemplate = true
+            button.image = glyph
+        }
+        let label = "ServiceSwitch: \(health.description)"
+        button.toolTip = label
+        button.setAccessibilityLabel(label)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -62,6 +90,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
 
                 let toggle = makeItem(title, action: #selector(toggleService(_:)))
+                if let symbol = service.menuIcon?.symbol {
+                    let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+                    image?.isTemplate = true
+                    toggle.image = image
+                }
                 toggle.representedObject = service.id
                 toggle.state = state.isActive ? .on : .off
                 toggle.isEnabled = state != .stopping

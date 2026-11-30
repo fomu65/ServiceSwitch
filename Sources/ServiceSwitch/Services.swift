@@ -5,6 +5,38 @@ enum SignInMode: String, Codable {
     case terminal, browser
 }
 
+enum ServiceIcon: String, CaseIterable, Codable {
+    case none, terminal, server, network, database, tunnel, container, web, code
+
+    var label: String {
+        switch self {
+        case .none: return "None"
+        case .terminal: return "Terminal"
+        case .server: return "Server"
+        case .network: return "Network"
+        case .database: return "Database"
+        case .tunnel: return "Secure Connection"
+        case .container: return "Container"
+        case .web: return "Web"
+        case .code: return "Code"
+        }
+    }
+
+    var symbol: String? {
+        switch self {
+        case .none: return nil
+        case .terminal: return "terminal"
+        case .server: return "server.rack"
+        case .network: return "network"
+        case .database: return "cylinder"
+        case .tunnel: return "lock.shield"
+        case .container: return "shippingbox"
+        case .web: return "globe"
+        case .code: return "chevron.left.forwardslash.chevron.right"
+        }
+    }
+}
+
 struct Service: Identifiable, Codable, Equatable {
     var id = UUID()
     var name = ""
@@ -14,6 +46,7 @@ struct Service: Identifiable, Codable, Equatable {
     var authCheck = ""
     var signInMode: SignInMode?
     var startsAtLogin: Bool?
+    var menuIcon: ServiceIcon?
 
 
     var workingDirectory: String {
@@ -42,6 +75,33 @@ enum ServiceState: Equatable {
         case .running: return "Running"
         case .stopping: return "Stopping"
         case .failed(let message): return message
+        }
+    }
+}
+
+enum MenuBarHealth: Equatable {
+    case idle, healthy, attention, failed
+
+    init(entries: [Service], states: [UUID: ServiceState]) {
+        let expected = entries.compactMap { states[$0.id] }.filter { $0 != .off && $0 != .stopping }
+        let running = expected.filter { $0 == .running }.count
+        if expected.isEmpty {
+            self = .idle
+        } else if running == expected.count {
+            self = .healthy
+        } else if expected.allSatisfy({ if case .failed = $0 { return true }; return false }) {
+            self = .failed
+        } else {
+            self = .attention
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .idle: return "No active services"
+        case .healthy: return "All active services running"
+        case .attention: return "Services need attention"
+        case .failed: return "No services running"
         }
     }
 }
@@ -202,7 +262,7 @@ final class Services: ObservableObject {
             } else {
                 message = "Stopped by signal \(status & 0x7f)"
             }
-            states[id] = status == 0 ? .off : .failed(message)
+            states[id] = .failed(message)
             reportIncident(service, .unexpectedExit(message))
         } catch {
             if Task.isCancelled || error is CancellationError {
