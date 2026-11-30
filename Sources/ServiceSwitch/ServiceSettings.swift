@@ -252,9 +252,15 @@ private struct SettingsView: View {
                 .frame(width: 16)
                 .help(Text(verbatim: state.label))
                 .accessibilityHidden(true)
-            Button(action) { services.toggle(service) }
-                .accessibilityLabel(Text(verbatim: L10n.format("%@ (%@)", action, L10n.isolate(service.name))))
-                .disabled(indicator.action == nil)
+            Button {
+                services.toggle(service)
+            } label: {
+                Label(action, systemImage: "power")
+                    .labelStyle(.iconOnly)
+            }
+            .help(Text(verbatim: action))
+            .accessibilityLabel(Text(verbatim: L10n.format("%@ (%@)", action, L10n.isolate(service.name))))
+            .disabled(indicator.action == nil)
         }
         .dropDestination(for: String.self) { items, _ in
             guard let item = items.first, let id = UUID(uuidString: item),
