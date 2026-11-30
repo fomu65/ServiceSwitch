@@ -155,7 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateServiceRow(_ item: NSMenuItem, name: String, state: ServiceState) {
         let control = state.control
         let displayName = L10n.isolate(name)
-        item.title = control.action.map { "\(displayName) · \($0)" } ?? displayName
+        item.title = displayName
         item.isEnabled = control.action != nil
         item.toolTip = state.label
         let accessibilityStatus = L10n.format("%@ (%@)", displayName, state.label)
