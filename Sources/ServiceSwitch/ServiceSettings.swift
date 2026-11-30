@@ -25,7 +25,8 @@ final class ServiceSettingsWindows {
             window.title = "ServiceSwitch Settings"
             window.isReleasedWhenClosed = false
             window.contentViewController = NSHostingController(rootView: SettingsView(
-                navigation: navigation, services: services
+                navigation: navigation, services: services,
+                fitHeight: { [weak self] in self?.fitHeight($0) }
             ))
             window.center()
             self.window = window
@@ -34,24 +35,43 @@ final class ServiceSettingsWindows {
         window?.makeKeyAndOrderFront(nil)
         if page != .overview { navigation.sheet = page }
     }
+
+    private func fitHeight(_ height: CGFloat) {
+        guard let window, let screen = window.screen ?? NSScreen.main, height.isFinite else { return }
+        let visible = screen.visibleFrame.insetBy(dx: 0, dy: 16)
+        let frame = window.frame
+        let content = window.contentRect(forFrameRect: frame)
+        let ideal = ceil(height) + frame.height - content.height
+        let target = min(ideal, visible.height)
+        guard target > frame.height else { return }
+
+        var resized = frame
+        resized.size.height = target
+        resized.origin.y = max(visible.minY, min(frame.maxY, visible.maxY) - target)
+        window.setFrame(resized, display: true)
+    }
+
+}
+
+private struct SettingsHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
 }
 
 private struct SettingsView: View {
     @ObservedObject var navigation: SettingsNavigation
     @ObservedObject var services: Services
 
+    let fitHeight: (CGFloat) -> Void
+
     var body: some View {
-        Form {
-            Section {
-                if services.entries.isEmpty {
-                    Text("No services yet").foregroundStyle(.secondary)
-                }
-                ForEach(services.entries) { service in
-                    serviceRow(service)
-                }
-            } header: {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
                 HStack {
-                    Text("Services")
+                    Text("Services").font(.headline)
                     Spacer()
                     Button {
                         navigation.sheet = .add
@@ -59,26 +79,47 @@ private struct SettingsView: View {
                         Label("Add Service", systemImage: "plus")
                     }
                 }
+                GroupBox {
+                    VStack(spacing: 8) {
+                        if services.entries.isEmpty {
+                            Text("No services yet")
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        ForEach(services.entries) { service in
+                            if service.id != services.entries.first?.id { Divider() }
+                            serviceRow(service)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+
+                settingsGroup("Menu Bar") {
+                    MenuBarIconPicker(selection: $services.menuBarIcon)
+                    Divider()
+                    Toggle("Show service status in menu bar icon", isOn: $services.showsMenuBarStatus)
+                        .toggleStyle(.switch)
+                }
+
+                settingsGroup("Login") {
+                    LaunchAtLoginControl()
+                }
+
+                Button("About ServiceSwitch") { navigation.sheet = .about }
+                    .buttonStyle(.link)
+
+                if let error = services.storageError {
+                    Text(error).foregroundStyle(.red)
+                }
             }
-
-            Section("Menu Bar") {
-                MenuBarIconPicker(selection: $services.menuBarIcon)
-                Toggle("Show service status in menu bar icon", isOn: $services.showsMenuBarStatus)
-                    .toggleStyle(.switch)
-            }
-
-            Section("Login") {
-                LaunchAtLoginControl()
-            }
-
-            Button("About ServiceSwitch") { navigation.sheet = .about }
-                .buttonStyle(.link)
-
-            if let error = services.storageError {
-                Text(error).foregroundStyle(.red)
+            .padding(24)
+            .background {
+                GeometryReader { proxy in
+                    Color.clear.preference(key: SettingsHeightKey.self, value: proxy.size.height)
+                }
             }
         }
-        .formStyle(.grouped)
+        .onPreferenceChange(SettingsHeightKey.self, perform: fitHeight)
         .frame(minWidth: 550, minHeight: 340)
         .sheet(item: $navigation.sheet) { page in
             switch page {
@@ -99,6 +140,16 @@ private struct SettingsView: View {
                 }
             case .overview:
                 EmptyView()
+            }
+        }
+    }
+
+    private func settingsGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline)
+            GroupBox {
+                VStack(alignment: .leading, spacing: 8, content: content)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
