@@ -243,7 +243,7 @@ private struct SettingsView: View {
             Button {
                 navigation.sheet = .service(service.id)
             } label: {
-                Label("Edit", systemImage: "pencil")
+                Label("Edit", systemImage: "square.and.pencil")
                     .labelStyle(.iconOnly)
             }
             .accessibilityLabel("Edit \(service.name)")
