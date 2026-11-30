@@ -218,27 +218,6 @@ private struct SettingsView: View {
             service.startsAtLogin == true ? L10n.text("Start on launch") : nil
         ].compactMap { $0 }.joined(separator: " · ")
         return HStack(spacing: 12) {
-            Button {
-                navigation.sheet = .service(service.id)
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "pencil").foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(service.name)
-                        if !summary.isEmpty {
-                            Text(verbatim: summary)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Edit \(service.name)")
-            .accessibilityValue(Text(verbatim: [state.label, summary].filter { !$0.isEmpty }.joined(separator: ", ")))
-            .help("Edit")
             if services.entries.count > 1 {
                 Image(systemName: "line.3.horizontal")
                     .foregroundStyle(.secondary)
@@ -247,11 +226,29 @@ private struct SettingsView: View {
                     .draggable(service.id.uuidString)
                     .accessibilityHidden(true)
             }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(service.name)
+                if !summary.isEmpty {
+                    Text(verbatim: summary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: indicator.symbol)
                 .foregroundStyle(Color(nsColor: indicator.tint))
                 .frame(width: 16)
                 .help(Text(verbatim: state.label))
                 .accessibilityHidden(true)
+            Button {
+                navigation.sheet = .service(service.id)
+            } label: {
+                Label("Edit", systemImage: "pencil")
+                    .labelStyle(.iconOnly)
+            }
+            .accessibilityLabel("Edit \(service.name)")
+            .accessibilityValue(Text(verbatim: state.label))
+            .help("Edit")
             Button {
                 services.toggle(service)
             } label: {
