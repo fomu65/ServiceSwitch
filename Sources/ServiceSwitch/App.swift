@@ -19,7 +19,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        let icon = NSImage(systemSymbolName: "apple.terminal", accessibilityDescription: "ServiceSwitch")
+        let icon = NSImage(named: "MenuBarIcon")
+            ?? NSImage(systemSymbolName: "apple.terminal", accessibilityDescription: "ServiceSwitch")
         icon?.isTemplate = true
         item.button?.image = icon
         item.button?.setAccessibilityLabel("ServiceSwitch")

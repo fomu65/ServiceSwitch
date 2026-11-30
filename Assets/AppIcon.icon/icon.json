@@ -1,0 +1,36 @@
+{
+  "fill" : {
+    "automatic-gradient" : "extended-srgb:0.07000,0.35000,0.49000,1.00000"
+  },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "image-name" : "Indicator.png",
+          "name" : "Service indicator"
+        },
+        {
+          "image-name" : "Prompt.png",
+          "name" : "Command prompt"
+        },
+        {
+          "glass" : false,
+          "image-name" : "Terminal.png",
+          "name" : "Terminal frame"
+        }
+      ],
+      "name" : "ServiceSwitch Mark",
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.45
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.3
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : "shared"
+  }
+}
