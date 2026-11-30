@@ -1,0 +1,320 @@
+import AppKit
+import Foundation
+
+enum SignInMode: String, Codable {
+    case terminal, browser
+}
+
+struct Service: Identifiable, Codable, Equatable {
+    var id = UUID()
+    var name = ""
+    var command = ""
+    var directory = ""
+    var authCommand = ""
+    var authCheck = ""
+    var signInMode: SignInMode?
+    var startsAtLogin: Bool?
+
+
+    var workingDirectory: String {
+        directory.isEmpty ? FileManager.default.homeDirectoryForCurrentUser.path : NSString(string: directory).expandingTildeInPath
+    }
+}
+
+enum ServiceState: Equatable {
+    case off, starting, checking, authenticating, browserSignIn, running, stopping
+    case failed(String)
+
+    var isActive: Bool {
+        switch self {
+        case .starting, .checking, .authenticating, .browserSignIn, .running, .stopping: return true
+        case .off, .failed: return false
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .off: return "Off"
+        case .starting: return "Starting"
+        case .checking: return "Checking sign-in"
+        case .authenticating: return "Sign in in Terminal"
+        case .browserSignIn: return "Sign in in your browser"
+        case .running: return "Running"
+        case .stopping: return "Stopping"
+        case .failed(let message): return message
+        }
+    }
+}
+
+enum ServiceIncident: Equatable {
+    case startupFailure(String)
+    case unexpectedExit(String)
+}
+
+@MainActor
+final class Services: ObservableObject {
+    @Published private(set) var entries: [Service] = []
+    @Published private(set) var states: [UUID: ServiceState] = [:]
+    @Published var storageError: String?
+    private let folder: URL
+    private let reportIncident: (Service, ServiceIncident) -> Void
+    private var jobs: [UUID: Task<Void, Never>] = [:]
+    private var groups: [UUID: pid_t] = [:]
+    private var stopDeadlines: [UUID: Date] = [:]
+    private var loadFailed = false
+
+    init(folder: URL = URL.applicationSupportDirectory.appending(path: "ServiceSwitch", directoryHint: .isDirectory),
+         reportIncident: @escaping (Service, ServiceIncident) -> Void = { _, _ in }) {
+        self.folder = folder
+        self.reportIncident = reportIncident
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let file = folder.appending(path: "services.json")
+            if FileManager.default.fileExists(atPath: file.path) {
+                entries = try JSONDecoder().decode([Service].self, from: Data(contentsOf: file))
+            }
+        } catch {
+            loadFailed = true
+            storageError = error.localizedDescription
+        }
+    }
+
+    func save(_ service: Service) -> Bool {
+        var updated = entries
+        if let index = updated.firstIndex(where: { $0.id == service.id }) {
+            updated[index] = service
+        } else {
+            updated.append(service)
+        }
+        return persist(updated)
+    }
+
+    func remove(_ service: Service) -> Bool {
+        guard jobs[service.id] == nil else { return false }
+        return persist(entries.filter { $0.id != service.id })
+    }
+
+    func move(from offsets: IndexSet, to destination: Int) {
+        guard !offsets.isEmpty, offsets.allSatisfy(entries.indices.contains),
+              (0...entries.count).contains(destination) else { return }
+        let moved = offsets.map { entries[$0] }
+        var updated = entries.enumerated().filter { !offsets.contains($0.offset) }.map(\.element)
+        let insertion = destination - offsets.count(in: 0..<destination)
+        updated.insert(contentsOf: moved, at: insertion)
+        if updated != entries { _ = persist(updated) }
+    }
+
+    private func persist(_ updated: [Service]) -> Bool {
+        guard !loadFailed else { return false }
+        do {
+            try JSONEncoder().encode(updated).write(to: folder.appending(path: "services.json"), options: .atomic)
+            entries = updated
+            storageError = nil
+            return true
+        } catch {
+            storageError = error.localizedDescription
+            return false
+        }
+    }
+
+    func state(_ service: Service) -> ServiceState { states[service.id] ?? .off }
+
+    func log(_ service: Service) -> URL { folder.appending(path: "\(service.id).log") }
+
+    func toggle(_ service: Service) {
+        let id = service.id
+        if let job = jobs[id] {
+            if states[id] != .stopping {
+                states[id] = .stopping
+                stopDeadlines[id] = Date().addingTimeInterval(2)
+                if let pid = groups[id] { kill(-pid, SIGTERM) }
+                job.cancel()
+            }
+            return
+        }
+        start(service, automatic: false)
+    }
+
+    private func start(_ service: Service, automatic: Bool) {
+        states[service.id] = service.authCommand.isEmpty ? .starting : .checking
+        jobs[service.id] = Task { await run(service, automatic: automatic) }
+    }
+
+    func startConfiguredServices() {
+        for service in entries where service.startsAtLogin == true && jobs[service.id] == nil {
+            start(service, automatic: true)
+        }
+    }
+
+    func setStartsAtLogin(_ enabled: Bool, for id: UUID) {
+        guard var service = entries.first(where: { $0.id == id }) else { return }
+        service.startsAtLogin = enabled
+        _ = save(service)
+    }
+
+    func terminate() {
+        jobs.values.forEach { $0.cancel() }
+        groups.values.forEach { kill(-$0, SIGKILL) }
+    }
+
+    private func run(_ service: Service, automatic: Bool) async {
+        let id = service.id
+        defer {
+            jobs[id] = nil
+            stopDeadlines[id] = nil
+        }
+        do {
+            try Task.checkCancellation()
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: service.workingDirectory, isDirectory: &isDirectory),
+                  isDirectory.boolValue else {
+                throw CocoaError(.fileNoSuchFile, userInfo: [NSLocalizedDescriptionKey: "Working directory unavailable"])
+            }
+
+            if !service.authCommand.isEmpty {
+                var needsAuth = true
+                if !service.authCheck.isEmpty {
+                    let status = try await execute(service.authCheck, service: service)
+                    needsAuth = status != 0
+                }
+                try Task.checkCancellation()
+                if needsAuth {
+                    if service.signInMode == .browser {
+                        states[id] = .browserSignIn
+                        let status = try await execute(service.authCommand, service: service)
+                        try Task.checkCancellation()
+                        guard status == 0 else {
+                            throw SignInError(message: "Browser sign-in failed. Check the service log.")
+                        }
+                    } else {
+                        states[id] = .authenticating
+                        try await authenticate(service)
+                    }
+                }
+            }
+
+            try Task.checkCancellation()
+            let status = try await execute(service.command, service: service, showRunning: true)
+            try Task.checkCancellation()
+            let message: String
+            if status & 0x7f == 0 {
+                message = "Exited with code \(status >> 8)"
+            } else {
+                message = "Stopped by signal \(status & 0x7f)"
+            }
+            states[id] = status == 0 ? .off : .failed(message)
+            reportIncident(service, .unexpectedExit(message))
+        } catch {
+            if Task.isCancelled || error is CancellationError {
+                states[id] = .off
+                return
+            }
+            let wasRunning = states[id] == .running
+            let message = error.localizedDescription
+            states[id] = .failed(message)
+            if wasRunning {
+                reportIncident(service, .unexpectedExit(message))
+            } else if automatic {
+                reportIncident(service, .startupFailure(message))
+            }
+        }
+    }
+
+    private func execute(_ command: String, service: Service, showRunning: Bool = false) async throws -> Int32 {
+        try Task.checkCancellation()
+        let id = service.id
+        let pid = try Launcher.start(command: command, directory: service.workingDirectory, log: log(service))
+        groups[id] = pid
+        if showRunning { states[id] = .running }
+        defer { groups[id] = nil }
+
+        // Check the group before reaping its leader so its ID cannot be reused during cleanup.
+        var info = siginfo_t()
+        while true {
+            if let deadline = stopDeadlines[id], Date() >= deadline {
+                kill(-pid, SIGKILL)
+            }
+            let result = waitid(P_PID, id_t(pid), &info, WEXITED | WNOHANG | WNOWAIT)
+            if result == 0, info.si_pid != 0 { break }
+            if result == -1, errno != EINTR { try Launcher.check(errno) }
+            await pause()
+        }
+        if let deadline = stopDeadlines[id] {
+            while Date() < deadline, groupHasChildren(pid) { await pause() }
+        }
+        kill(-pid, SIGKILL)
+        var status: Int32 = 0
+        while waitpid(pid, &status, 0) == -1 {
+            if errno != EINTR { try Launcher.check(errno) }
+        }
+        return status
+    }
+
+    private func groupHasChildren(_ pid: pid_t) -> Bool {
+        var mib = [CTL_KERN, KERN_PROC, KERN_PROC_PGRP, pid]
+        var size = 0
+        guard sysctl(&mib, UInt32(mib.count), nil, &size, nil, 0) == 0 else { return true }
+        // The kernel may reserve room for extra entries in the sizing call.
+        var processes = [kinfo_proc](repeating: kinfo_proc(), count: max(1, size / MemoryLayout<kinfo_proc>.stride))
+        let result = processes.withUnsafeMutableBytes { buffer in
+            sysctl(&mib, UInt32(mib.count), buffer.baseAddress, &size, nil, 0)
+        }
+        return result != 0 || size > MemoryLayout<kinfo_proc>.stride
+    }
+
+    private func pause() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(150)) {
+                continuation.resume()
+            }
+        }
+    }
+
+    private func authenticate(_ service: Service) async throws {
+        let directory = folder.appending(path: "signin-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let script = directory.appending(path: "Sign In.command")
+        let result = directory.appending(path: "result")
+        let temporaryResult = directory.appending(path: "result.tmp")
+        let content = """
+        #!/bin/zsh
+        report_status() {
+            print -r -- "$1" > \(Launcher.quote(temporaryResult.path)) &&
+                /bin/mv -f -- \(Launcher.quote(temporaryResult.path)) \(Launcher.quote(result.path))
+        }
+        trap 'report_status 130; exit 130' HUP INT TERM
+        [[ -d \(Launcher.quote(directory.path)) ]] || exit 130
+        /bin/zsh -lc 'cd -- "$1" || exit; eval "$2"' ServiceSwitch \(Launcher.quote(service.workingDirectory)) \(Launcher.quote(service.authCommand))
+        exit_code=$?
+        report_status "$exit_code"
+        exit "$exit_code"
+        """
+        try Data(content.utf8).write(to: script)
+        try Launcher.check(chmod(script.path, 0o700) == 0 ? 0 : errno)
+        guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
+            throw SignInError(message: "Terminal is unavailable")
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            NSWorkspace.shared.open([script], withApplicationAt: terminal, configuration: configuration) { _, error in
+                if let error { continuation.resume(throwing: error) }
+                else { continuation.resume() }
+            }
+        }
+        while !Task.isCancelled {
+            if let value = try? String(contentsOf: result, encoding: .utf8),
+               let code = Int(value.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                if code != 0 { throw SignInError(message: "Sign-in exited with code \(code)") }
+                return
+            }
+            await pause()
+        }
+        throw CancellationError()
+    }
+}
+
+private struct SignInError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
