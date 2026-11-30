@@ -125,7 +125,7 @@
 "ServiceSwitch" = "ServiceSwitch";
 "ServiceSwitch Help" = "ServiceSwitch ヘルプ";
 "ServiceSwitch Settings" = "ServiceSwitchの設定";
-"ServiceSwitch icon" = "ServiceSwitchのアイコン";
+"Icon" = "アイコン";
 "ServiceSwitch log limit reached" = "ServiceSwitchのログが上限に達しました";
 "ServiceSwitch: %@" = "ServiceSwitch：%@";
 "Services" = "サービス";

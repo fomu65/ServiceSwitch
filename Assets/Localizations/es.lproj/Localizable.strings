@@ -125,7 +125,7 @@
 "ServiceSwitch" = "ServiceSwitch";
 "ServiceSwitch Help" = "Ayuda de ServiceSwitch";
 "ServiceSwitch Settings" = "Ajustes de ServiceSwitch";
-"ServiceSwitch icon" = "Icono de ServiceSwitch";
+"Icon" = "Icono";
 "ServiceSwitch log limit reached" = "Se alcanzó el límite del registro de ServiceSwitch";
 "ServiceSwitch: %@" = "ServiceSwitch: %@";
 "Services" = "Servicios";

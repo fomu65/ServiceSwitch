@@ -125,7 +125,7 @@
 "ServiceSwitch" = "ServiceSwitch";
 "ServiceSwitch Help" = "ServiceSwitch 帮助";
 "ServiceSwitch Settings" = "ServiceSwitch 设置";
-"ServiceSwitch icon" = "ServiceSwitch 图标";
+"Icon" = "图标";
 "ServiceSwitch log limit reached" = "已达到 ServiceSwitch 日志上限";
 "ServiceSwitch: %@" = "ServiceSwitch：%@";
 "Services" = "服务";

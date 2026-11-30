@@ -58,7 +58,7 @@ struct MenuBarIconPicker: View {
 
     var body: some View {
         HStack {
-            Text("ServiceSwitch icon").accessibilityHidden(true)
+            Text("Icon").accessibilityHidden(true)
             Spacer(minLength: 12)
             Button {
                 search = ""
@@ -67,7 +67,7 @@ struct MenuBarIconPicker: View {
                 Label(selectedName, systemImage: selection.systemSymbol)
                     .lineLimit(1)
             }
-            .accessibilityLabel("ServiceSwitch icon")
+            .accessibilityLabel("Icon")
             .accessibilityValue(selectedName)
             .popover(isPresented: $isOpen) {
                 VStack(alignment: .leading, spacing: 12) {
