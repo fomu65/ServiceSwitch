@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        menu.userInterfaceLayoutDirection = L10n.isRightToLeft ? .rightToLeft : .leftToRight
         menu.delegate = self
         menu.autoenablesItems = false
         item.menu = menu
@@ -83,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(empty)
         } else {
             let configure = NSMenu()
+            configure.userInterfaceLayoutDirection = menu.userInterfaceLayoutDirection
             for service in services.entries {
                 let state = services.state(service)
                 let title: String
@@ -90,11 +92,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 case .off, .running:
                     title = service.name
                 case .authenticating:
-                    title = L10n.format("%@ (Sign in in Terminal; select to stop waiting)", service.name)
+                    title = L10n.format("%@ (Sign in in Terminal; select to stop waiting)", L10n.isolate(service.name))
                 case .failed:
-                    title = L10n.format("%@ (Failed)", service.name)
+                    title = L10n.format("%@ (Failed)", L10n.isolate(service.name))
                 default:
-                    title = L10n.format("%@ (%@)", service.name, state.label)
+                    title = L10n.format("%@ (%@)", L10n.isolate(service.name), state.label)
                 }
 
                 let toggle = makeItem(title, action: #selector(toggleService(_:)))

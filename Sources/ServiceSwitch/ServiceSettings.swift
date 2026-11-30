@@ -29,7 +29,7 @@ final class ServiceSettingsWindows {
             window.contentViewController = NSHostingController(rootView: SettingsView(
                 navigation: navigation, services: services,
                 fitHeight: { [weak self] in self?.fitHeight($0) }
-            ))
+            ).environment(\.layoutDirection, L10n.isRightToLeft ? .rightToLeft : .leftToRight))
             window.center()
             self.window = window
         }
@@ -76,6 +76,7 @@ private struct SettingsHeightKey: PreferenceKey {
 }
 
 private struct SettingsView: View {
+    @Environment(\.layoutDirection) private var layoutDirection
     @ObservedObject var navigation: SettingsNavigation
     @ObservedObject var services: Services
 
@@ -138,28 +139,31 @@ private struct SettingsView: View {
         .onPreferenceChange(SettingsHeightKey.self, perform: fitHeight)
         .frame(minWidth: 550, minHeight: 340)
         .sheet(item: $navigation.sheet) { page in
-            switch page {
-            case .about:
-                VStack(spacing: 0) {
-                    AboutSettings(showHelp: { navigation.sheet = .help })
-                    Button("Done", action: dismissSheet)
-                        .keyboardShortcut(.defaultAction)
-                        .padding(.bottom)
+            Group {
+                switch page {
+                case .about:
+                    VStack(spacing: 0) {
+                        AboutSettings(showHelp: { navigation.sheet = .help })
+                        Button("Done", action: dismissSheet)
+                            .keyboardShortcut(.defaultAction)
+                            .padding(.bottom)
+                    }
+                    .frame(width: 380)
+                    .fixedSize(horizontal: false, vertical: true)
+                case .help:
+                    ServiceHelpView(close: dismissSheet)
+                        .frame(width: 500, height: 440)
+                case .add:
+                    editor(nil)
+                case .service(let id):
+                    if let service = services.entries.first(where: { $0.id == id }) {
+                        editor(service)
+                    }
+                case .overview:
+                    EmptyView()
                 }
-                .frame(width: 380)
-                .fixedSize(horizontal: false, vertical: true)
-            case .help:
-                ServiceHelpView(close: dismissSheet)
-                    .frame(width: 500, height: 440)
-            case .add:
-                editor(nil)
-            case .service(let id):
-                if let service = services.entries.first(where: { $0.id == id }) {
-                    editor(service)
-                }
-            case .overview:
-                EmptyView()
             }
+            .environment(\.layoutDirection, layoutDirection)
         }
     }
 
@@ -183,7 +187,7 @@ private struct SettingsView: View {
                         }
                     }
                     Spacer(minLength: 12)
-                    Image(systemName: "chevron.right")
+                    Image(systemName: "chevron.forward")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
@@ -480,6 +484,7 @@ private struct ServiceEditor: View {
                 HStack {
                     TextField("Working folder", text: $service.directory, prompt: Text(folderPrompt))
                         .labelsHidden()
+                        .environment(\.layoutDirection, .leftToRight)
                     Button("Browse…", action: chooseDirectory).accessibilityLabel("Browse for working folder")
                 }
             }
@@ -499,10 +504,17 @@ private struct ServiceEditor: View {
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Command Preview").font(.callout)
-                    Text(commandToSave.isEmpty ? L10n.text("Fill in the required fields and use ports from 1 to 65535.") : commandToSave)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
+                    if commandToSave.isEmpty {
+                        Text("Fill in the required fields and use ports from 1 to 65535.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text(commandToSave)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .environment(\.layoutDirection, .leftToRight)
+                    }
                 }
                 if template.id == "aws", let login = template.awsLogin(values: currentValues) {
                     Button("Use AWS SSO Browser Sign-in") {
@@ -606,7 +618,9 @@ private struct ServiceEditor: View {
     private func field(_ label: String, _ placeholder: String, text: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(.callout)
-            TextField(label, text: text, prompt: Text(placeholder)).labelsHidden()
+            TextField(label, text: text, prompt: Text(placeholder))
+                .labelsHidden()
+                .environment(\.layoutDirection, .leftToRight)
         }
     }
 
