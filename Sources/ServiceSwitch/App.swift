@@ -117,9 +117,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         menu.addItem(.separator())
-        menu.addItem(makeItem(L10n.text("Add Service…"), action: #selector(addService), symbol: "plus", key: "n"))
-        menu.addItem(makeItem(L10n.text("Settings…"), action: #selector(openSettings), symbol: "gearshape", key: ","))
-        menu.addItem(makeItem(L10n.text("Quit ServiceSwitch"), action: #selector(quit), symbol: "power", key: "q"))
+        let actions = NSMenu(title: L10n.text("Actions"))
+        actions.userInterfaceLayoutDirection = menu.userInterfaceLayoutDirection
+        actions.addItem(makeItem(L10n.text("Add Service…"), action: #selector(addService), symbol: "plus", key: "n"))
+        actions.addItem(makeItem(L10n.text("Settings…"), action: #selector(openSettings), symbol: "gearshape", key: ","))
+        actions.addItem(makeItem(L10n.text("Quit ServiceSwitch"), action: #selector(quit), symbol: "power", key: "q"))
+
+        let actionsItem = NSMenuItem(title: actions.title, action: nil, keyEquivalent: "")
+        actionsItem.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
+        actionsItem.image?.isTemplate = true
+        actionsItem.submenu = actions
+        menu.addItem(actionsItem)
     }
 
     private func makeItem(_ title: String, action: Selector, symbol: String? = nil, key: String = "") -> NSMenuItem {

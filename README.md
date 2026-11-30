@@ -1,6 +1,6 @@
 # ServiceSwitch
 
-ServiceSwitch runs saved CLI commands from the macOS menu bar. Open the app, click the terminal icon, then click **+** to open the new service settings.
+ServiceSwitch runs saved CLI commands from the macOS menu bar. Open the app, click the terminal icon, then choose **Actions → Add Service…** to open the new service settings.
 
 Enter the name you want to see in the menu, then choose a template. For a local website, choose the npm development server template and browse to your project folder. Click the service row to start or stop the command. Choose it under **Configure Service** to edit its settings. The settings window’s **Actions** menu opens the latest log or removes the service.
 
@@ -12,13 +12,13 @@ For CLIs that need sign-in, enter their interactive login command. If they also 
 
 ## SSH tunnels
 
-In **+ → Template**, select **SSH Local Tunnel** to enter a forward directly, or **SSH from Config** to use a host alias with a forward defined in your SSH config. Fill in the connection fields and review the generated command before saving. ServiceSwitch starts the tunnel in the background without an open Terminal window and stops it when you toggle the service off.
+In **Actions → Add Service… → Template**, select **SSH Local Tunnel** to enter a forward directly, or **SSH from Config** to use a host alias with a forward defined in your SSH config. Fill in the connection fields and review the generated command before saving. ServiceSwitch starts the tunnel in the background without an open Terminal window and stops it when you toggle the service off.
 
 The templates use SSH key or agent authentication and fail immediately when SSH would otherwise prompt interactively. Verify new host keys through your usual SSH workflow. If needed, add an interactive sign-in command such as ssh-add to unlock a key before the managed tunnel starts.
 
 ## Startup settings
 
-Click the gear in the menu to see all saved services and startup preferences. **Add Service** includes SSH, Kubernetes, Docker Compose, development servers, AWS SSM, and Cloud SQL templates with configuration fields and a command preview. Choose **Custom Command** to enter any foreground command directly. Reorder services with their drag handles or context menus. Use **Start on launch** next to each service to choose whether it starts when ServiceSwitch opens. Enable **Open ServiceSwitch at login** to run them automatically after signing in to macOS.
+Choose **Actions → Settings…** to see all saved services and startup preferences. **Add Service** includes SSH, Kubernetes, Docker Compose, development servers, AWS SSM, and Cloud SQL templates with configuration fields and a command preview. Choose **Custom Command** to enter any foreground command directly. Reorder services with their drag handles or context menus. Use **Start on launch** next to each service to choose whether it starts when ServiceSwitch opens. Enable **Open ServiceSwitch at login** to run them automatically after signing in to macOS.
 
 ## Notifications
 
@@ -37,7 +37,9 @@ Use `./scripts/test-local-services.sh ssh` to run an individual family. Other se
 
 ## Build locally
 
-Run `./scripts/build-app.sh` with the Swift toolchain available. Open `dist/ServiceSwitch.app`. The app supports macOS 13 and later and the local build targets the current Mac’s architecture.
+Open `ServiceSwitch.xcodeproj` in Xcode 26 or later for Icon Composer support. Select the shared **ServiceSwitch** scheme and **My Mac**, then choose **Product → Run**. The app supports macOS 13 and later.
+
+For a local build without selecting a signing team, run `./scripts/build-app.sh` and open `dist/ServiceSwitch.app`. The script builds the same Xcode target and signs it ad hoc by default.
 
 ## Credentials and logs
 
@@ -46,5 +48,12 @@ Edit a service and enable **Use a Keychain credential** to store one credential 
 Service logs are capped at 1 MiB and replaced on each command phase. The exact Keychain credential is redacted from captured output. Output that encodes or transforms a credential can still contain sensitive data.
 
 ## Distribute a release
+
+In Xcode, select the **ServiceSwitch** target. Set your Apple Developer team and registered bundle identifier under **Signing & Capabilities**, and check the version and build number under **General**. Choose **Product → Archive** to open the release in Organizer. The project uses `local.serviceswitch.app` for local builds. Changing the identifier can affect access to existing preferences, Keychain items, and login-item registration.
+
+An unsigned archive verifies the build and packaging. Distribution requires signing for the chosen channel. Mac App Store submission requires App Sandbox, and ServiceSwitch’s arbitrary CLI execution and working-directory access still need a sandbox compatibility review.
+
+### Direct distribution
+
 
 Run `./scripts/build-release.sh` with `SERVICESWITCH_DEVELOPER_ID` set to a Developer ID Application identity and `SERVICESWITCH_NOTARY_PROFILE` set to an existing notarytool Keychain profile. The script signs with the hardened runtime, submits for notarization, staples and verifies the result, and produces `dist/ServiceSwitch.zip`.

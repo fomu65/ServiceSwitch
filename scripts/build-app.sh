@@ -2,26 +2,23 @@
 set -eu
 
 cd "$(dirname "$0")/.."
-# The SwiftBuild backend stamps the deployment target as the SDK version.
-sdk=$(xcrun --sdk macosx --show-sdk-path)
-swift build --build-system native --sdk "$sdk" -c release
-bin_dir=$(swift build --build-system native --sdk "$sdk" -c release --show-bin-path)
+derived_data="$PWD/.build/xcode"
+xcodebuild -project ServiceSwitch.xcodeproj -scheme ServiceSwitch \
+    -configuration Release -destination 'generic/platform=macOS' \
+    -derivedDataPath "$derived_data" CODE_SIGNING_ALLOWED=NO build >&2
+
 app="$PWD/dist/ServiceSwitch.app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-resources="$app/Contents/Resources"
-cp -R Assets/Localizations/*.lproj "$resources/"
-cp Assets/hgc-logo.png Assets/support-qrcode.png Assets/MenuBarIcon.png Assets/MenuBarIcon@2x.png "$resources/"
-icon_info="$bin_dir/AppIcon-Info.plist"
-minimum_os=$(plutil -extract LSMinimumSystemVersion raw scripts/Info.plist)
-xcrun actool --compile "$resources" --platform macosx --minimum-deployment-target "$minimum_os" \
-    --app-icon AppIcon --output-partial-info-plist "$icon_info" Assets/AppIcon.icon
-cp "$bin_dir/ServiceSwitch" "$app/Contents/MacOS/ServiceSwitch"
-cp "scripts/Info.plist" "$app/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Merge \"$icon_info\"" "$app/Contents/Info.plist"
+mkdir -p "$PWD/dist"
+staging=$(mktemp -d "$PWD/dist/.serviceswitch-build.XXXXXX")
+trap 'rm -rf "$staging"' EXIT
+staged_app="$staging/ServiceSwitch.app"
+ditto "$derived_data/Build/Products/Release/ServiceSwitch.app" "$staged_app"
 if [ -n "${SERVICESWITCH_DEVELOPER_ID:-}" ]; then
-    codesign --force --options runtime --timestamp --sign "$SERVICESWITCH_DEVELOPER_ID" "$app"
+    codesign --force --options runtime --timestamp --sign "$SERVICESWITCH_DEVELOPER_ID" "$staged_app"
 else
-    codesign --force --sign - "$app"
+    codesign --force --sign - "$staged_app"
 fi
-codesign --verify --strict "$app"
+codesign --verify --strict "$staged_app"
+rm -rf "$app"
+mv "$staged_app" "$app"
 printf '%s\n' "$app"
