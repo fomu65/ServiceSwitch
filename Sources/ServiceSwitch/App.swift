@@ -16,7 +16,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let delegate = AppDelegate()
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
+        app.mainMenu = makeMainMenu()
         withExtendedLifetime(delegate) { app.run() }
+    }
+
+    private static func makeMainMenu() -> NSMenu {
+        // AppKit uses the main menu to route editing shortcuts to the focused field,
+        // even though an accessory app does not display its main menu.
+        let mainMenu = NSMenu()
+        let editItem = NSMenuItem()
+        let editMenu = NSMenu(title: L10n.text("Edit"))
+        editMenu.addItem(withTitle: L10n.text("Cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: L10n.text("Copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: L10n.text("Paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: L10n.text("Select All"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = editMenu
+        mainMenu.addItem(editItem)
+        return mainMenu
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
