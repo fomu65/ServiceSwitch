@@ -175,3 +175,12 @@
 "Stop" = "停止";
 "Retry" = "再試行";
 "Failed" = "失敗";
+"Availability" = "表示と起動";
+"Show in menu bar" = "メニューバーに表示";
+"Hidden from menu bar" = "メニューバーでは非表示";
+"Test" = "テスト";
+"Stop Test" = "テストを停止";
+"Testing…" = "テスト中…";
+"The command stayed running for 3 seconds." = "コマンドは3秒間実行を継続しました。";
+"Test failed: %@" = "テストに失敗しました：%@";
+"Browser sign-in failed." = "ブラウザでのサインインに失敗しました。";

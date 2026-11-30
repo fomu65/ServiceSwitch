@@ -175,3 +175,12 @@
 "Stop" = "Arrêter";
 "Retry" = "Réessayer";
 "Failed" = "Échec";
+"Availability" = "Disponibilité";
+"Show in menu bar" = "Afficher dans la barre des menus";
+"Hidden from menu bar" = "Masqué dans la barre des menus";
+"Test" = "Tester";
+"Stop Test" = "Arrêter le test";
+"Testing…" = "Test en cours…";
+"The command stayed running for 3 seconds." = "La commande est restée active pendant 3 secondes.";
+"Test failed: %@" = "Échec du test : %@";
+"Browser sign-in failed." = "Échec de la connexion dans le navigateur.";

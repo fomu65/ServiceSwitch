@@ -175,3 +175,12 @@
 "Stop" = "إيقاف";
 "Retry" = "إعادة المحاولة";
 "Failed" = "فشل";
+"Availability" = "الإتاحة";
+"Show in menu bar" = "إظهار في شريط القائمة";
+"Hidden from menu bar" = "مخفي من شريط القائمة";
+"Test" = "اختبار";
+"Stop Test" = "إيقاف الاختبار";
+"Testing…" = "جارٍ الاختبار…";
+"The command stayed running for 3 seconds." = "استمر تشغيل الأمر لمدة 3 ثوانٍ.";
+"Test failed: %@" = "فشل الاختبار: %@";
+"Browser sign-in failed." = "فشل تسجيل الدخول عبر المتصفح.";

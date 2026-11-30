@@ -175,3 +175,12 @@
 "Stop" = "停止";
 "Retry" = "重试";
 "Failed" = "失败";
+"Availability" = "可用性";
+"Show in menu bar" = "在菜单栏中显示";
+"Hidden from menu bar" = "已在菜单栏中隐藏";
+"Test" = "测试";
+"Stop Test" = "停止测试";
+"Testing…" = "正在测试…";
+"The command stayed running for 3 seconds." = "命令持续运行了 3 秒。";
+"Test failed: %@" = "测试失败：%@";
+"Browser sign-in failed." = "浏览器登录失败。";

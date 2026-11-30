@@ -12,7 +12,6 @@ enum SettingsPage: Hashable, Identifiable {
 @MainActor
 private final class SettingsNavigation: ObservableObject {
     @Published var sheet: SettingsPage?
-    @Published var serviceToRemove: Service?
 }
 
 @MainActor
@@ -139,15 +138,6 @@ private struct SettingsView: View {
         }
         .onPreferenceChange(SettingsHeightKey.self, perform: fitHeight)
         .frame(minWidth: 550, minHeight: 340)
-        .alert("Remove Service", isPresented: Binding(
-            get: { navigation.serviceToRemove != nil },
-            set: { if !$0 { navigation.serviceToRemove = nil } }
-        ), presenting: navigation.serviceToRemove) { service in
-            Button("Remove Service", role: .destructive) { _ = services.remove(service) }
-            Button("Cancel", role: .cancel) {}
-        } message: { service in
-            Text(verbatim: service.name)
-        }
         .sheet(item: $navigation.sheet) { page in
             Group {
                 switch page {
@@ -220,17 +210,32 @@ private struct SettingsView: View {
     }
 
     private func serviceRow(_ service: Service) -> some View {
-        HStack(spacing: 12) {
+        let summary = [
+            service.showsInMenuBar == false ? L10n.text("Hidden from menu bar") : nil,
+            service.startsAtLogin == true ? L10n.text("Start on launch") : nil
+        ].compactMap { $0 }.joined(separator: " · ")
+        return HStack(spacing: 12) {
             Button {
                 navigation.sheet = .service(service.id)
             } label: {
-                Label("Edit", systemImage: "pencil")
-                    .labelStyle(.iconOnly)
+                HStack(spacing: 10) {
+                    Image(systemName: "pencil").foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(service.name)
+                        if !summary.isEmpty {
+                            Text(verbatim: summary)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Edit \(service.name)")
+            .accessibilityValue(Text(verbatim: summary))
             .help("Edit")
-            Text(service.name)
-                .frame(maxWidth: .infinity, alignment: .leading)
             if services.entries.count > 1 {
                 Image(systemName: "line.3.horizontal")
                     .foregroundStyle(.secondary)
@@ -239,23 +244,6 @@ private struct SettingsView: View {
                     .draggable(service.id.uuidString)
                     .accessibilityHidden(true)
             }
-            Button {
-                navigation.serviceToRemove = service
-            } label: {
-                Label("Remove Service", systemImage: "trash")
-                    .labelStyle(.iconOnly)
-            }
-            .accessibilityLabel(Text(verbatim: L10n.format("%@ (%@)", L10n.text("Remove Service"), L10n.isolate(service.name))))
-            .help("Remove Service")
-            .disabled(services.state(service).isActive)
-            Toggle("Start on launch", isOn: Binding(
-                get: { services.entries.first { $0.id == service.id }?.startsAtLogin == true },
-                set: { services.setStartsAtLogin($0, for: service.id) }
-            ))
-            .toggleStyle(.switch)
-            .controlSize(.small)
-            .accessibilityLabel("Start \(service.name) on launch")
-            .help("Start \(service.name) when ServiceSwitch opens")
         }
         .dropDestination(for: String.self) { items, _ in
             guard let item = items.first, let id = UUID(uuidString: item),
@@ -406,6 +394,10 @@ private struct LaunchAtLoginControl: View {
 private struct ServiceEditor: View {
     @State var service: Service
     @State private var keychainSecret = ""
+    @State private var testTask: Task<Void, Never>?
+    @State private var testMessage: String?
+    @State private var testPassed = false
+    @State private var confirmsRemoval = false
     @State private var templateID: String?
     @State private var templateDrafts: [String?: Service] = [:]
     @State private var templateValues: [String: [String: String]] = [:]
@@ -415,64 +407,137 @@ private struct ServiceEditor: View {
     let close: () -> Void
 
     var body: some View {
-        Form {
-            Section(existing ? L10n.text("Service Settings") : L10n.text("Add Service")) {
-                TextField("Name", text: $service.name, prompt: Text("Development tunnel"))
-                if !existing {
-                    Picker("Template", selection: Binding(get: { templateID }, set: selectTemplate)) {
-                        Text("Custom Command").tag(nil as String?)
-                        Divider()
-                        ForEach(ServiceTemplate.library) { template in
-                            Text(template.name).tag(Optional(template.id))
+        VStack(spacing: 0) {
+            Form {
+                Section(existing ? L10n.text("Service Settings") : L10n.text("Add Service")) {
+                    TextField("Name", text: $service.name, prompt: Text("Development tunnel"))
+                    if !existing {
+                        Picker("Template", selection: Binding(get: { templateID }, set: selectTemplate)) {
+                            Text("Custom Command").tag(nil as String?)
+                            Divider()
+                            ForEach(ServiceTemplate.library) { template in
+                                Text(template.name).tag(Optional(template.id))
+                            }
                         }
+                        .pickerStyle(.menu)
                     }
-                    .pickerStyle(.menu)
+                }
+                .disabled(testTask != nil)
+                Section("Configuration") {
+                    configuration
+                }
+                .disabled(testTask != nil)
+                Section("Availability") {
+                    Toggle("Show in menu bar", isOn: Binding(
+                        get: { service.showsInMenuBar != false },
+                        set: { service.showsInMenuBar = $0 }
+                    ))
+                    .toggleStyle(TrailingSwitchStyle())
+                    Toggle("Start on launch", isOn: Binding(
+                        get: { service.startsAtLogin == true },
+                        set: { service.startsAtLogin = $0 }
+                    ))
+                    .toggleStyle(TrailingSwitchStyle())
+                }
+                .disabled(testTask != nil)
+                if existing && services.state(service).isActive {
+                    Text("Command changes apply the next time you start this service.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Section("Configuration") {
-                configuration
-            }
-            if existing && services.state(service).isActive {
-                Text("Command changes apply the next time you start this service.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            if let validationMessage {
-                Text(validationMessage).font(.callout).foregroundStyle(.secondary)
-            }
-            if let error = services.storageError {
-                Text(error).font(.caption).foregroundStyle(.red)
-            }
-            HStack {
-                if existing {
-                    Menu("Actions") {
-                        Button("Open Log") {
-                            let log = services.log(service)
-                            if Launcher.isOwnedRegularFile(log) { NSWorkspace.shared.open(log) }
+            .formStyle(.grouped)
+            Divider()
+            VStack(alignment: .leading, spacing: 8) {
+                if let testMessage {
+                    Label(testMessage, systemImage: testPassed ? "checkmark.circle" : "exclamationmark.circle")
+                        .foregroundStyle(testPassed ? Color.secondary : Color.red)
+                }
+                if let validationMessage {
+                    Text(validationMessage).font(.callout).foregroundStyle(.secondary)
+                }
+                if let error = services.storageError {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                }
+                HStack {
+                    if existing {
+                        Menu("Actions") {
+                            if let savedService = services.entries.first(where: { $0.id == service.id }),
+                               savedService.showsInMenuBar == false {
+                                let state = services.state(savedService)
+                                Button(L10n.text(state.isActive ? "Stop" : "Start")) { services.toggle(savedService) }
+                                    .disabled(state == .stopping)
+                            }
+                            Button("Open Log") {
+                                let log = services.log(service)
+                                if Launcher.isOwnedRegularFile(log) { NSWorkspace.shared.open(log) }
+                            }
+                            .disabled(!Launcher.isOwnedRegularFile(services.log(service)))
+                            Button("Remove Service", role: .destructive) {
+                                confirmsRemoval = true
+                            }
+                            .disabled(services.state(service).isActive)
                         }
-                        .disabled(!Launcher.isOwnedRegularFile(services.log(service)))
-                        Button("Remove Service", role: .destructive) {
-                            if services.remove(service) { close() }
-                        }
-                        .disabled(services.state(service).isActive)
+                        .fixedSize()
+                        .disabled(testTask != nil)
                     }
-                    .fixedSize()
+                    Spacer()
+                    if let testTask {
+                        ProgressView().controlSize(.small).accessibilityLabel("Testing…")
+                        Button("Stop Test") { testTask.cancel() }
+                    } else {
+                        Button("Test") { startTest() }
+                            .disabled(validationMessage != nil)
+                    }
+                    Button("Cancel", action: close).keyboardShortcut(.cancelAction)
+                    Button(existing ? L10n.text("Save") : L10n.text("Add Service")) {
+                        let updated = draft
+                        if services.saveEditor(updated, secret: keychainSecret) { saved(updated) }
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(validationMessage != nil || testTask != nil)
                 }
-                Spacer()
-                Button("Cancel", action: close).keyboardShortcut(.cancelAction)
-                Button(existing ? L10n.text("Save") : L10n.text("Add Service")) {
-                    var updated = service
-                    updated.name = trimmed(updated.name)
-                    updated.command = commandToSave
-                    updated.directory = trimmed(updated.directory)
-                    updated.authCommand = trimmed(updated.authCommand)
-                    updated.authCheck = trimmed(updated.authCheck)
-                    if services.saveEditor(updated, secret: keychainSecret) { saved(updated) }
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(validationMessage != nil)
+            }
+            .padding(16)
+        }
+        .alert("Remove Service", isPresented: $confirmsRemoval) {
+            Button("Remove Service", role: .destructive) {
+                if services.remove(service) { close() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(verbatim: service.name)
+        }
+        .onChange(of: draft) { _ in testMessage = nil }
+        .onChange(of: keychainSecret) { _ in testMessage = nil }
+        .onDisappear { testTask?.cancel() }
+    }
+
+    private var draft: Service {
+        var updated = service
+        updated.name = trimmed(updated.name)
+        updated.command = commandToSave
+        updated.directory = trimmed(updated.directory)
+        updated.authCommand = trimmed(updated.authCommand)
+        updated.authCheck = trimmed(updated.authCheck)
+        return updated
+    }
+
+    private func startTest() {
+        let sample = draft
+        let secret = keychainSecret
+        testMessage = nil
+        testTask = Task { @MainActor in
+            defer { testTask = nil }
+            do {
+                try await services.test(sample, secret: secret)
+                testPassed = true
+                testMessage = L10n.text("The command stayed running for 3 seconds.")
+            } catch {
+                if Task.isCancelled { return }
+                testPassed = false
+                testMessage = L10n.format("Test failed: %@", error.localizedDescription)
             }
         }
-        .formStyle(.grouped)
     }
 
     private var validationMessage: String? {
@@ -622,6 +687,8 @@ private struct ServiceEditor: View {
         configuration.id = service.id
         configuration.name = service.name
         configuration.usesKeychainSecret = service.usesKeychainSecret
+        configuration.showsInMenuBar = service.showsInMenuBar
+        configuration.startsAtLogin = service.startsAtLogin
         service = configuration
     }
 

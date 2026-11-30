@@ -175,3 +175,12 @@
 "Stop" = "Detener";
 "Retry" = "Reintentar";
 "Failed" = "Error";
+"Availability" = "Disponibilidad";
+"Show in menu bar" = "Mostrar en la barra de menús";
+"Hidden from menu bar" = "Oculto en la barra de menús";
+"Test" = "Probar";
+"Stop Test" = "Detener prueba";
+"Testing…" = "Probando…";
+"The command stayed running for 3 seconds." = "El comando siguió ejecutándose durante 3 segundos.";
+"Test failed: %@" = "La prueba falló: %@";
+"Browser sign-in failed." = "Error al iniciar sesión en el navegador.";

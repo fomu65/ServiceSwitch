@@ -175,3 +175,12 @@
 "Stop" = "Stop";
 "Retry" = "Retry";
 "Failed" = "Failed";
+"Availability" = "Availability";
+"Show in menu bar" = "Show in menu bar";
+"Hidden from menu bar" = "Hidden from menu bar";
+"Test" = "Test";
+"Stop Test" = "Stop Test";
+"Testing…" = "Testing…";
+"The command stayed running for 3 seconds." = "The command stayed running for 3 seconds.";
+"Test failed: %@" = "Test failed: %@";
+"Browser sign-in failed." = "Browser sign-in failed.";

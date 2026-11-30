@@ -99,12 +99,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
-        if services.entries.isEmpty {
+        let visibleServices = services.entries.filter { $0.showsInMenuBar != false }
+        if visibleServices.isEmpty {
             let empty = NSMenuItem(title: L10n.text("No Services"), action: nil, keyEquivalent: "")
             empty.isEnabled = false
             menu.addItem(empty)
         } else {
-            for service in services.entries {
+            for service in visibleServices {
                 let toggle = makeItem(service.name, action: #selector(toggleService(_:)))
                 toggle.representedObject = service.id
                 updateServiceRow(toggle, name: service.name, state: services.state(service))

@@ -175,3 +175,12 @@
 "Stop" = "עצירה";
 "Retry" = "ניסיון חוזר";
 "Failed" = "נכשל";
+"Availability" = "זמינות";
+"Show in menu bar" = "הצגה בשורת התפריטים";
+"Hidden from menu bar" = "מוסתר משורת התפריטים";
+"Test" = "בדיקה";
+"Stop Test" = "עצירת הבדיקה";
+"Testing…" = "מתבצעת בדיקה…";
+"The command stayed running for 3 seconds." = "הפקודה המשיכה לפעול במשך 3 שניות.";
+"Test failed: %@" = "הבדיקה נכשלה: %@";
+"Browser sign-in failed." = "הכניסה בדפדפן נכשלה.";

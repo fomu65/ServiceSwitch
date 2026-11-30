@@ -2,7 +2,9 @@
 
 ServiceSwitch runs saved CLI commands from the macOS menu bar. Open the app, click the terminal icon, then click **+** to open the new service settings.
 
-Enter the name you want to see in the menu, then choose a template. For a local website, choose the npm development server template and browse to your project folder. Each service row shows its status and available action. Select the row to start an off service, stop a running service, or retry after a failure. Gray indicates off, green indicates running, red indicates failure, and amber indicates a transition or sign-in. In Settings, click the pencil beside a service to edit it. To delete a service, stop it first, then click its trash button in Settings. Confirm the removal when prompted. The settings window’s **Actions** menu opens the latest log or removes the service.
+Enter the name you want to see in the menu, then choose a template. For a local website, choose the npm development server template and browse to your project folder. Each service row shows its status and available action. Select the row to start an off service, stop a running service, or retry after a failure. Gray indicates off, green indicates running, red indicates failure, and amber indicates a transition or sign-in. In Settings, select a service row to edit it. To delete a service, stop it first, then choose **Actions → Remove Service** in its editor and confirm. Turn off **Show in menu bar** to keep a saved service out of the dropdown. You can still start or stop a hidden service from **Actions** in its editor.
+
+Choose **Test** before saving a new or edited service to run the draft with its current working folder and sign-in settings. A test passes when the command stays running for three seconds. ServiceSwitch then stops the test process. Tests do not save the draft or verify endpoint readiness. Testing a draft that uses a port already occupied by a running service can fail.
 
 Use a foreground command. The Python Static File Server template requires a working folder. ServiceSwitch tracks that process and stops its process group when you switch it off or quit. It uses a zsh login shell, so command paths can be configured in your login shell files. A blank working directory uses your home folder.
 
@@ -18,7 +20,7 @@ The templates use SSH key or agent authentication and fail immediately when SSH 
 
 ## Startup settings
 
-Click the **gear** at the bottom of the menu to see all saved services and startup preferences. **Add Service** includes SSH, Kubernetes, Docker Compose, development servers, AWS SSM, and Cloud SQL templates with configuration fields and a command preview. Choose **Custom Command** to enter any foreground command directly. Reorder services with their drag handles or context menus. Use **Start on launch** next to each service to choose whether it starts when ServiceSwitch opens. Enable **Open ServiceSwitch at login** to run them automatically after signing in to macOS.
+Click the **gear** at the bottom of the menu to see all saved services and startup preferences. **Add Service** includes SSH, Kubernetes, Docker Compose, development servers, AWS SSM, and Cloud SQL templates with configuration fields and a command preview. Choose **Custom Command** to enter any foreground command directly. Reorder services with their drag handles or context menus. Use **Start on launch** in each service’s editor to choose whether it starts when ServiceSwitch opens. Enable **Open ServiceSwitch at login** to run them automatically after signing in to macOS.
 
 ## Notifications
 
