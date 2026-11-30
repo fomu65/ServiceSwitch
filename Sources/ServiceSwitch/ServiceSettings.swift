@@ -88,7 +88,8 @@ private struct SettingsView: View {
                         .keyboardShortcut(.defaultAction)
                         .padding(.bottom)
                 }
-                .frame(width: 380, height: 485)
+                .frame(width: 380)
+                .fixedSize(horizontal: false, vertical: true)
             case .add:
                 editor(nil)
             case .service(let id):
@@ -167,37 +168,35 @@ private struct AboutSettings: View {
     private let supportURL = URL(string: "https://www.paypal.com/ncp/payment/5M2SYCTCURXCU")!
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 10) {
-                if let logoURL = Bundle.main.url(forResource: "hgc-logo", withExtension: "png"),
-                   let logo = NSImage(contentsOf: logoURL) {
-                    Image(nsImage: logo)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 104, height: 104)
-                        .accessibilityHidden(true)
-                }
-                Text("ServiceSwitch").font(.title.bold())
-                if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
-                    Text("Version \(version)").foregroundStyle(.secondary)
-                }
-                Link("High Gravity Consulting", destination: companyURL)
-
-                Divider().padding(.vertical, 4)
-                Link("Support ServiceSwitch with PayPal", destination: supportURL)
-                if let qrURL = Bundle.main.url(forResource: "support-qrcode", withExtension: "png"),
-                   let qrCode = NSImage(contentsOf: qrURL) {
-                    Image(nsImage: qrCode)
-                        .resizable()
-                        .interpolation(.none)
-                        .scaledToFit()
-                        .frame(width: 180)
-                        .accessibilityLabel("QR code for the PayPal support link")
-                }
+        VStack(spacing: 10) {
+            if let logoURL = Bundle.main.url(forResource: "hgc-logo", withExtension: "png"),
+               let logo = NSImage(contentsOf: logoURL) {
+                Image(nsImage: logo)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 104, height: 104)
+                    .accessibilityHidden(true)
             }
-            .frame(maxWidth: .infinity)
-            .padding(20)
+            Text("ServiceSwitch").font(.title.bold())
+            if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                Text("Version \(version)").foregroundStyle(.secondary)
+            }
+            Link("High Gravity Consulting", destination: companyURL)
+
+            Divider().padding(.vertical, 4)
+            Link("Support ServiceSwitch with PayPal", destination: supportURL)
+            if let qrURL = Bundle.main.url(forResource: "support-qrcode", withExtension: "png"),
+               let qrCode = NSImage(contentsOf: qrURL) {
+                Image(nsImage: qrCode)
+                    .resizable()
+                    .interpolation(.none)
+                    .scaledToFit()
+                    .frame(width: 180)
+                    .accessibilityLabel("QR code for the PayPal support link")
+            }
         }
+        .frame(maxWidth: .infinity)
+        .padding(20)
     }
 }
 
