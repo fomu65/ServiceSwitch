@@ -53,6 +53,18 @@ final class ServiceSettingsWindows {
 
 }
 
+private struct TrailingSwitchStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack {
+            configuration.label.accessibilityHidden(true)
+            Spacer(minLength: 12)
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+                .labelsHidden()
+                .toggleStyle(.switch)
+        }
+    }
+}
+
 private struct SettingsHeightKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
 
@@ -98,7 +110,7 @@ private struct SettingsView: View {
                     MenuBarIconPicker(selection: $services.menuBarIcon)
                     Divider()
                     Toggle("Show service status in menu bar icon", isOn: $services.showsMenuBarStatus)
-                        .toggleStyle(.switch)
+                        .toggleStyle(TrailingSwitchStyle())
                 }
 
                 settingsGroup("Login") {
@@ -166,6 +178,8 @@ private struct SettingsView: View {
             }
             Text(service.name)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Edit") { navigation.sheet = .service(service.id) }
+                .accessibilityLabel("Edit \(service.name)")
             Toggle("Start on launch", isOn: Binding(
                 get: { services.entries.first { $0.id == service.id }?.startsAtLogin == true },
                 set: { services.setStartsAtLogin($0, for: service.id) }
@@ -173,8 +187,6 @@ private struct SettingsView: View {
             .toggleStyle(.switch)
             .controlSize(.small)
             .help("Start \(service.name) when ServiceSwitch opens")
-            Button("Edit") { navigation.sheet = .service(service.id) }
-                .accessibilityLabel("Edit \(service.name)")
         }
         .dropDestination(for: String.self) { items, _ in
             guard let item = items.first, let id = UUID(uuidString: item),
@@ -256,7 +268,7 @@ private struct LaunchAtLoginControl: View {
                 get: { status == .enabled || status == .requiresApproval },
                 set: update
             ))
-            .toggleStyle(.switch)
+            .toggleStyle(TrailingSwitchStyle())
             if status == .requiresApproval {
                 Button("Open Login Items Settings") { SMAppService.openSystemSettingsLoginItems() }
             }
@@ -392,7 +404,7 @@ private struct ServiceEditor: View {
                 get: { service.startsAtLogin == true },
                 set: { service.startsAtLogin = $0 }
             ))
-            .toggleStyle(.switch)
+            .toggleStyle(TrailingSwitchStyle())
             Divider()
             field("Sign-in command (optional)", "my-cli login", text: $service.authCommand)
             if !trimmed(service.authCommand).isEmpty {

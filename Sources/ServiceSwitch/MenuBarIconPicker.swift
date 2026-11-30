@@ -24,7 +24,9 @@ struct MenuBarIconPicker: View {
     }
 
     var body: some View {
-        LabeledContent("ServiceSwitch icon") {
+        HStack {
+            Text("ServiceSwitch icon").accessibilityHidden(true)
+            Spacer(minLength: 12)
             Button {
                 search = ""
                 isOpen = true
@@ -32,38 +34,40 @@ struct MenuBarIconPicker: View {
                 Label(selection == .standard ? "Default" : selection.systemSymbol,
                       systemImage: selection.systemSymbol)
             }
-        }
-        .popover(isPresented: $isOpen) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Choose an SF Symbol").font(.headline)
-                TextField("Search suggestions or enter an SF Symbol name", text: $search)
-                    .textFieldStyle(.roundedBorder)
-                if matches.isEmpty {
-                    Text("No matching symbol on this Mac.").foregroundStyle(.secondary)
-                } else {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 8) {
-                        ForEach(matches, id: \.self) { symbol in
-                            Button {
-                                selection = .symbol(symbol)
-                                isOpen = false
-                            } label: {
-                                Image(systemName: symbol)
-                                    .font(.system(size: 17))
-                                    .frame(width: 33, height: 28)
+            .accessibilityLabel("ServiceSwitch icon")
+            .accessibilityValue(selection == .standard ? "Default" : selection.systemSymbol)
+            .popover(isPresented: $isOpen) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Choose an SF Symbol").font(.headline)
+                    TextField("Search suggestions or enter an SF Symbol name", text: $search)
+                        .textFieldStyle(.roundedBorder)
+                    if matches.isEmpty {
+                        Text("No matching symbol on this Mac.").foregroundStyle(.secondary)
+                    } else {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 8) {
+                            ForEach(matches, id: \.self) { symbol in
+                                Button {
+                                    selection = .symbol(symbol)
+                                    isOpen = false
+                                } label: {
+                                    Image(systemName: symbol)
+                                        .font(.system(size: 17))
+                                        .frame(width: 33, height: 28)
+                                }
+                                .help(symbol)
+                                .accessibilityLabel(symbol)
                             }
-                            .help(symbol)
-                            .accessibilityLabel(symbol)
                         }
                     }
+                    Divider()
+                    Button("Use Default Icon") {
+                        selection = .standard
+                        isOpen = false
+                    }
                 }
-                Divider()
-                Button("Use Default Icon") {
-                    selection = .standard
-                    isOpen = false
-                }
+                .padding(16)
+                .frame(width: 330)
             }
-            .padding(16)
-            .frame(width: 330)
         }
     }
 }
