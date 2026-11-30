@@ -116,6 +116,12 @@ final class Services: ObservableObject {
     @Published private(set) var entries: [Service] = []
     @Published private(set) var states: [UUID: ServiceState] = [:]
     @Published var storageError: String?
+    @Published var showsMenuBarStatus: Bool {
+        didSet { preferences.set(showsMenuBarStatus, forKey: Self.menuBarStatusKey) }
+    }
+
+    private static let menuBarStatusKey = "showsMenuBarStatus"
+    private let preferences: UserDefaults
     private let folder: URL
     private let reportIncident: (Service, ServiceIncident) -> Void
     private var jobs: [UUID: Task<Void, Never>] = [:]
@@ -124,8 +130,11 @@ final class Services: ObservableObject {
     private var loadFailed = false
 
     init(folder: URL = URL.applicationSupportDirectory.appending(path: "ServiceSwitch", directoryHint: .isDirectory),
+         preferences: UserDefaults = .standard,
          reportIncident: @escaping (Service, ServiceIncident) -> Void = { _, _ in }) {
         self.folder = folder
+        self.preferences = preferences
+        showsMenuBarStatus = preferences.object(forKey: Self.menuBarStatusKey) as? Bool ?? true
         self.reportIncident = reportIncident
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

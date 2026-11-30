@@ -10,7 +10,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let menu = NSMenu()
     private var statusItem: NSStatusItem?
     private var statusObservation: AnyCancellable?
-    private var statusHealth: MenuBarHealth?
 
     static func main() {
         let app = NSApplication.shared
@@ -26,9 +25,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.autoenablesItems = false
         item.menu = menu
         statusItem = item
-        statusObservation = services.$entries.combineLatest(services.$states).sink { [weak self] entries, states in
-            self?.updateStatusIcon(MenuBarHealth(entries: entries, states: states))
-        }
+        statusObservation = services.$entries.combineLatest(services.$states, services.$showsMenuBarStatus)
+            .map { entries, states, showsStatus in
+                showsStatus ? MenuBarHealth(entries: entries, states: states) : nil
+            }
+            .removeDuplicates()
+            .sink { [weak self] health in self?.updateStatusIcon(health) }
         notifications.install()
         if services.entries.contains(where: { $0.startsAtLogin == true }) {
             notifications.prepare()
@@ -36,14 +38,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         services.startConfiguredServices()
     }
 
-    private func updateStatusIcon(_ health: MenuBarHealth) {
-        guard statusHealth != health, let button = statusItem?.button else { return }
-        statusHealth = health
+    private func updateStatusIcon(_ health: MenuBarHealth?) {
+        guard let button = statusItem?.button else { return }
         let glyph = NSImage(named: "MenuBarIcon")
             ?? NSImage(systemSymbolName: "apple.terminal", accessibilityDescription: nil)
         let color: NSColor?
         switch health {
-        case .idle: color = nil
+        case nil, .idle: color = nil
         case .healthy: color = NSColor(srgbRed: 0.39, green: 0.88, blue: 0.59, alpha: 1)
         case .attention: color = NSColor(srgbRed: 1, green: 0.82, blue: 0.37, alpha: 1)
         case .failed: color = NSColor(srgbRed: 1, green: 0.46, blue: 0.44, alpha: 1)
@@ -59,7 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             glyph?.isTemplate = true
             button.image = glyph
         }
-        let label = "ServiceSwitch: \(health.description)"
+        let label = health.map { "ServiceSwitch: \($0.description)" } ?? "ServiceSwitch"
         button.toolTip = label
         button.setAccessibilityLabel(label)
     }

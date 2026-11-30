@@ -61,6 +61,11 @@ private struct SettingsView: View {
                 }
             }
 
+            Section("Menu Bar") {
+                Toggle("Show service status in menu bar icon", isOn: $services.showsMenuBarStatus)
+                    .toggleStyle(.switch)
+            }
+
             Section("Login") {
                 LaunchAtLoginControl()
             }
