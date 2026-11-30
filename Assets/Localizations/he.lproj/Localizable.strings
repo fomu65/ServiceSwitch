@@ -171,3 +171,7 @@
 "Working directory unavailable" = "תיקיית העבודה אינה זמינה";
 "Working folder" = "תיקיית עבודה";
 "Workload" = "עומס עבודה";
+"Start" = "הפעלה";
+"Stop" = "עצירה";
+"Retry" = "ניסיון חוזר";
+"Failed" = "נכשל";

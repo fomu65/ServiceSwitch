@@ -171,3 +171,7 @@
 "Working directory unavailable" = "Dossier de travail indisponible";
 "Working folder" = "Dossier de travail";
 "Workload" = "Charge de travail";
+"Start" = "Démarrer";
+"Stop" = "Arrêter";
+"Retry" = "Réessayer";
+"Failed" = "Échec";

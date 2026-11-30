@@ -171,3 +171,7 @@
 "Working directory unavailable" = "Arbeitsordner nicht verfügbar";
 "Working folder" = "Arbeitsordner";
 "Workload" = "Workload";
+"Start" = "Starten";
+"Stop" = "Stoppen";
+"Retry" = "Erneut versuchen";
+"Failed" = "Fehlgeschlagen";

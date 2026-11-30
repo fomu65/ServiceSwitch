@@ -171,3 +171,7 @@
 "Working directory unavailable" = "مجلد العمل غير متاح";
 "Working folder" = "مجلد العمل";
 "Workload" = "حمل العمل";
+"Start" = "بدء";
+"Stop" = "إيقاف";
+"Retry" = "إعادة المحاولة";
+"Failed" = "فشل";

@@ -171,3 +171,7 @@
 "Working directory unavailable" = "Carpeta de trabajo no disponible";
 "Working folder" = "Carpeta de trabajo";
 "Workload" = "Carga de trabajo";
+"Start" = "Iniciar";
+"Stop" = "Detener";
+"Retry" = "Reintentar";
+"Failed" = "Error";

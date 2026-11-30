@@ -171,3 +171,7 @@
 "Working directory unavailable" = "工作文件夹不可用";
 "Working folder" = "工作文件夹";
 "Workload" = "工作负载";
+"Start" = "启动";
+"Stop" = "停止";
+"Retry" = "重试";
+"Failed" = "失败";

@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let menu = NSMenu()
     private var statusItem: NSStatusItem?
     private var statusObservation: AnyCancellable?
+    private var serviceStateObservation: AnyCancellable?
 
     static func main() {
         let app = NSApplication.shared
@@ -50,6 +51,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             .removeDuplicates(by: { $0.0 == $1.0 && $0.1 == $1.1 })
             .sink { [weak self] icon, health in self?.updateStatusIcon(icon, health: health) }
+        serviceStateObservation = services.$states.sink { [weak self] states in
+            self?.refreshServiceRows(states)
+        }
         notifications.install()
         if services.entries.contains(where: { $0.startsAtLogin == true }) {
             notifications.prepare()
@@ -103,24 +107,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let configure = NSMenu()
             configure.userInterfaceLayoutDirection = menu.userInterfaceLayoutDirection
             for service in services.entries {
-                let state = services.state(service)
-                let title: String
-                switch state {
-                case .off, .running:
-                    title = service.name
-                case .authenticating:
-                    title = L10n.format("%@ (Sign in in Terminal; select to stop waiting)", L10n.isolate(service.name))
-                case .failed:
-                    title = L10n.format("%@ (Failed)", L10n.isolate(service.name))
-                default:
-                    title = L10n.format("%@ (%@)", L10n.isolate(service.name), state.label)
-                }
-
-                let toggle = makeItem(title, action: #selector(toggleService(_:)))
+                let toggle = makeItem(service.name, action: #selector(toggleService(_:)))
                 toggle.representedObject = service.id
-                toggle.state = state.isActive ? .on : .off
-                toggle.isEnabled = state != .stopping
-                toggle.toolTip = state.label
+                updateServiceRow(toggle, name: service.name, state: services.state(service))
                 menu.addItem(toggle)
 
                 let edit = makeItem(service.name, action: #selector(editService(_:)))
@@ -161,6 +150,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let item = makeItem(L10n.text("Actions"), action: #selector(activateMenuAction(_:)))
         item.view = footer
         menu.addItem(item)
+    }
+
+    private func refreshServiceRows(_ states: [UUID: ServiceState]) {
+        for item in menu.items where item.action == #selector(toggleService(_:)) {
+            guard let id = item.representedObject as? UUID,
+                  let service = services.entries.first(where: { $0.id == id }) else { continue }
+            updateServiceRow(item, name: service.name, state: states[id] ?? .off)
+        }
+    }
+
+    private func updateServiceRow(_ item: NSMenuItem, name: String, state: ServiceState) {
+        let color: NSColor
+        let status: String
+        let action: String?
+        switch state {
+        case .off:
+            (color, status, action) = (.systemGray, state.label, L10n.text("Start"))
+        case .running:
+            (color, status, action) = (.systemGreen, state.label, L10n.text("Stop"))
+        case .failed:
+            (color, status, action) = (.systemRed, L10n.text("Failed"), L10n.text("Retry"))
+        case .stopping:
+            (color, status, action) = (.systemOrange, state.label, nil)
+        case .starting, .checking, .authenticating, .browserSignIn:
+            (color, status, action) = (.systemOrange, state.label, L10n.text("Cancel"))
+        }
+
+        let title = L10n.format("%@ (%@)", L10n.isolate(name), status)
+        item.title = action.map { "\(title) · \($0)" } ?? title
+        item.isEnabled = action != nil
+        item.toolTip = state.label
+        item.image = NSImage(size: NSSize(width: 12, height: 12), flipped: false) { bounds in
+            color.setFill()
+            NSBezierPath(ovalIn: bounds.insetBy(dx: 2, dy: 2)).fill()
+            return true
+        }
     }
 
     func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {

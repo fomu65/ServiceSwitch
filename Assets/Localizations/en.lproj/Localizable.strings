@@ -171,3 +171,7 @@
 "Working directory unavailable" = "Working directory unavailable";
 "Working folder" = "Working folder";
 "Workload" = "Workload";
+"Start" = "Start";
+"Stop" = "Stop";
+"Retry" = "Retry";
+"Failed" = "Failed";
