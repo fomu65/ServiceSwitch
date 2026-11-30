@@ -119,16 +119,9 @@ private struct SettingsView: View {
                     LaunchAtLoginControl()
                 }
 
-                HStack {
-                    Button {
-                        navigation.sheet = .about
-                    } label: {
-                        Label("About ServiceSwitch", systemImage: "info.circle")
-                    }
-                    Spacer()
-                    Link(destination: serviceSwitchHelpURL) {
-                        Label("ServiceSwitch Help", systemImage: "questionmark.circle")
-                    }
+                aboutRow
+                Link(destination: serviceSwitchHelpURL) {
+                    Label("ServiceSwitch Help", systemImage: "questionmark.circle")
                 }
 
                 if let error = services.storageError {
@@ -165,6 +158,38 @@ private struct SettingsView: View {
                 EmptyView()
             }
         }
+    }
+
+    private var aboutRow: some View {
+        Button {
+            navigation.sheet = .about
+        } label: {
+            GroupBox {
+                HStack(spacing: 12) {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 40, height: 40)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("About ServiceSwitch").font(.headline)
+                        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                            Text("Version \(version)")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 12)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                .padding(.vertical, 4)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func settingsGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
