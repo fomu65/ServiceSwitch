@@ -12,6 +12,7 @@ enum SettingsPage: Hashable, Identifiable {
 @MainActor
 private final class SettingsNavigation: ObservableObject {
     @Published var sheet: SettingsPage?
+    @Published var serviceToRemove: Service?
 }
 
 @MainActor
@@ -36,6 +37,11 @@ final class ServiceSettingsWindows {
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
         if page != .overview { navigation.sheet = page }
+    }
+
+    func confirmRemoval(of service: Service, services: Services) {
+        show(.overview, services: services)
+        navigation.serviceToRemove = service
     }
 
     private func fitHeight(_ height: CGFloat) {
@@ -138,6 +144,15 @@ private struct SettingsView: View {
         }
         .onPreferenceChange(SettingsHeightKey.self, perform: fitHeight)
         .frame(minWidth: 550, minHeight: 340)
+        .alert("Remove Service", isPresented: Binding(
+            get: { navigation.serviceToRemove != nil },
+            set: { if !$0 { navigation.serviceToRemove = nil } }
+        ), presenting: navigation.serviceToRemove) { service in
+            Button("Remove Service", role: .destructive) { _ = services.remove(service) }
+            Button("Cancel", role: .cancel) {}
+        } message: { service in
+            Text(verbatim: service.name)
+        }
         .sheet(item: $navigation.sheet) { page in
             Group {
                 switch page {
@@ -231,6 +246,15 @@ private struct SettingsView: View {
             .controlSize(.small)
             .accessibilityLabel("Start \(service.name) on launch")
             .help("Start \(service.name) when ServiceSwitch opens")
+            Button {
+                navigation.serviceToRemove = service
+            } label: {
+                Label("Remove Service", systemImage: "trash")
+                    .labelStyle(.iconOnly)
+            }
+            .accessibilityLabel(Text(verbatim: L10n.format("%@ (%@)", L10n.text("Remove Service"), L10n.isolate(service.name))))
+            .help("Remove Service")
+            .disabled(services.state(service).isActive)
         }
         .dropDestination(for: String.self) { items, _ in
             guard let item = items.first, let id = UUID(uuidString: item),

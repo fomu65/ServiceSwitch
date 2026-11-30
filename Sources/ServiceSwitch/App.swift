@@ -106,6 +106,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             let configure = NSMenu()
             configure.userInterfaceLayoutDirection = menu.userInterfaceLayoutDirection
+            let remove = NSMenu()
+            remove.userInterfaceLayoutDirection = menu.userInterfaceLayoutDirection
+            remove.autoenablesItems = false
             for service in services.entries {
                 let toggle = makeItem(service.name, action: #selector(toggleService(_:)))
                 toggle.representedObject = service.id
@@ -115,11 +118,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let edit = makeItem(service.name, action: #selector(editService(_:)))
                 edit.representedObject = service.id
                 configure.addItem(edit)
+
+                let deletion = makeItem(service.name, action: #selector(removeService(_:)))
+                deletion.representedObject = service.id
+                deletion.isEnabled = !services.state(service).isActive
+                remove.addItem(deletion)
             }
             menu.addItem(.separator())
             let settingsItem = NSMenuItem(title: L10n.text("Configure Service"), action: nil, keyEquivalent: "")
             settingsItem.submenu = configure
             menu.addItem(settingsItem)
+            let removeItem = NSMenuItem(title: L10n.text("Remove Service"), action: nil, keyEquivalent: "")
+            removeItem.submenu = remove
+            menu.addItem(removeItem)
         }
 
         menu.addItem(.separator())
@@ -153,10 +164,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func refreshServiceRows(_ states: [UUID: ServiceState]) {
-        for item in menu.items where item.action == #selector(toggleService(_:)) {
+        for item in menu.items.flatMap({ [$0] + ($0.submenu?.items ?? []) }) {
             guard let id = item.representedObject as? UUID,
                   let service = services.entries.first(where: { $0.id == id }) else { continue }
-            updateServiceRow(item, name: service.name, state: states[id] ?? .off)
+            let state = states[id] ?? .off
+            switch item.action {
+            case #selector(toggleService(_:)): updateServiceRow(item, name: service.name, state: state)
+            case #selector(removeService(_:)): item.isEnabled = !state.isActive
+            default: break
+            }
         }
     }
 
@@ -215,6 +231,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func editService(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? UUID else { return }
         settings.show(.service(id), services: services)
+    }
+
+    @objc private func removeService(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID,
+              let service = services.entries.first(where: { $0.id == id }),
+              !services.state(service).isActive else { return }
+        settings.confirmRemoval(of: service, services: services)
     }
 
     @objc private func addService() {
