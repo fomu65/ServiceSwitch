@@ -30,9 +30,6 @@ enum Launcher {
         let shell = "/bin/zsh"
         let arguments = [shell, "-lc", "cd -- \"$1\" || exit; command_text=$(<&9); exec 9<&-; eval \"$command_text\"",
                          "ServiceSwitch", directory]
-        let argv = arguments.map { strdup($0) } + [nil]
-        defer { argv.forEach { free($0) } }
-
         let commandFile = try makePrivateFile(beside: log, prefix: "command")
         defer { commandFile.handle.closeFile() }
         try check(unlink(commandFile.url.path) == 0 ? 0 : errno)
@@ -41,6 +38,18 @@ enum Launcher {
         let commandFD = fcntl(commandFile.handle.fileDescriptor, F_DUPFD_CLOEXEC, 10)
         guard commandFD >= 0 else { throw posixError(errno) }
         defer { close(commandFD) }
+
+        return try startProcess(arguments, commandFD: commandFD, log: log, secret: secret, capture: capture)
+    }
+
+    static func startSSH(arguments: [String], log: URL, capture: OutputCapture?) throws -> pid_t {
+        try startProcess(["/usr/bin/ssh"] + arguments, commandFD: nil, log: log, secret: nil, capture: capture)
+    }
+
+    private static func startProcess(_ arguments: [String], commandFD: Int32?,
+                                     log: URL, secret: String?, capture: OutputCapture?) throws -> pid_t {
+        let argv = arguments.map { strdup($0) } + [nil]
+        defer { argv.forEach { free($0) } }
 
         if let info = try existingFileInfo(log), !isPrivateRegularFile(info) {
             throw posixError(EACCES)
@@ -62,7 +71,7 @@ enum Launcher {
         try check(posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0))
         try check(posix_spawn_file_actions_adddup2(&actions, output.fileHandleForWriting.fileDescriptor, STDOUT_FILENO))
         try check(posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO))
-        try check(posix_spawn_file_actions_adddup2(&actions, commandFD, 9))
+        if let commandFD { try check(posix_spawn_file_actions_adddup2(&actions, commandFD, 9)) }
 
         var environment = ProcessInfo.processInfo.environment
         environment["SERVICESWITCH_SECRET"] = secret
@@ -70,7 +79,7 @@ enum Launcher {
         defer { envp.forEach { free($0) } }
 
         var pid: pid_t = 0
-        try check(posix_spawn(&pid, shell, &actions, &attributes, argv, envp))
+        try check(posix_spawn(&pid, arguments[0], &actions, &attributes, argv, envp))
         DispatchQueue.global(qos: .utility).async {
             defer { capture?.finish() }
             drain(output.fileHandleForReading, to: logFile.handle, secret: secret, capture: capture)

@@ -1,5 +1,157 @@
 import AppKit
+import CloudKit
 import Foundation
+import Security
+
+enum ServiceSwitchEdition {
+    #if SERVICESWITCH_LITE
+    static let isLite = true
+    static let name = "ServiceSwitch Lite"
+    #else
+    static let isLite = false
+    static let name = "ServiceSwitch"
+    #endif
+
+    static func supports(_ service: Service) -> Bool {
+        !isLite || Service.staticFileServerPort(service.command) != nil || LiteSSHTunnel(command: service.command) != nil
+    }
+
+    static var unavailableMessage: String {
+        L10n.text("This service type is available in the direct-download edition of ServiceSwitch.")
+    }
+}
+
+struct LiteSSHTunnel {
+    let host: String
+    let local: UInt16
+    let destination: String
+    let remote: UInt16
+    let sshPort: UInt16
+
+    init?(command: String) {
+        let parts = command.split(separator: " ")
+        let hostCharacters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_")
+        func validHost(_ value: Substring) -> Bool {
+            !value.isEmpty && !value.hasPrefix("-") && value.unicodeScalars.allSatisfy(hostCharacters.contains)
+        }
+        guard parts.count == 6, parts[0] == "serviceswitch-ssh-local",
+              parts[1].split(separator: "@", omittingEmptySubsequences: false).count == 2,
+              parts[1].split(separator: "@", omittingEmptySubsequences: false).allSatisfy(validHost),
+              validHost(parts[3]), let local = UInt16(parts[2]), local > 0,
+              let remote = UInt16(parts[4]), remote > 0,
+              let sshPort = UInt16(parts[5]), sshPort > 0 else { return nil }
+        self.host = String(parts[1])
+        self.local = local
+        self.destination = String(parts[3])
+        self.remote = remote
+        self.sshPort = sshPort
+    }
+
+    var fields: [String: String] {
+        ["host": host, "local": String(local), "destination": destination,
+         "remote": String(remote), "ssh-port": String(sshPort)]
+    }
+
+    func arguments(key: URL, knownHosts: URL) -> [String] {
+        ["-F", "/dev/null", "-N", "-S", "none", "-p", String(sshPort),
+         "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
+         "-o", "StrictHostKeyChecking=yes", "-o", "GlobalKnownHostsFile=/dev/null",
+         "-o", "UserKnownHostsFile=" + Launcher.quote(knownHosts.path),
+         "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=30",
+         "-i", key.path, "-L", "127.0.0.1:\(local):\(destination):\(remote)", "--", host]
+    }
+}
+
+struct PortableService: Codable, Equatable {
+    let id: UUID
+    let name: String
+    let command: String
+    let showsInMenuBar: Bool?
+
+    init(_ service: Service) {
+        id = service.id
+        name = service.name
+        command = service.command
+        showsInMenuBar = service.showsInMenuBar
+    }
+
+    func applied(to existing: Service?) -> Service {
+        var service = existing ?? Service(id: id, startsAtLogin: false)
+        if service.command != command {
+            service.startsAtLogin = false
+            service.usesKeychainSecret = false
+            service.authCommand = ""
+            service.authCheck = ""
+            service.signInMode = nil
+            service.sshIdentityBookmark = nil
+            service.sshKnownHostsBookmark = nil
+        }
+        service.name = name
+        service.command = command
+        service.showsInMenuBar = showsInMenuBar
+        return service
+    }
+}
+
+struct ServiceImport {
+    let services: [PortableService]
+    let skipped: Int
+}
+
+struct CloudService: Codable, Equatable {
+    let definition: PortableService?
+    let position: Int
+}
+
+
+// The baseline stores the visible local order. Cloud positions belong to the
+// shared list and can have gaps where an edition hides a service.
+enum CloudServiceMerge {
+    static func orderedIDs(_ services: [String: CloudService]) -> [String] {
+        services.keys.sorted { first, second in
+            let a = services[first]?.position ?? 0
+            let b = services[second]?.position ?? 0
+            return a == b ? first < second : a < b
+        }
+    }
+
+    static func updates(local: [String: CloudService], baseline: [String: CloudService],
+                        remote: [String: CloudService],
+                        supports: (PortableService) -> Bool) -> [String: CloudService] {
+        var updates: [String: CloudService] = [:]
+        var appendPosition = remote.values.filter { $0.definition != nil }.map(\.position).max() ?? -1
+        for id in orderedIDs(local).filter({ remote[$0] == nil }) {
+            if appendPosition < Int.max { appendPosition += 1 }
+            updates[id] = CloudService(definition: local[id]?.definition, position: appendPosition)
+        }
+        for id in Set(local.keys).union(baseline.keys) {
+            guard let shared = remote[id] else { continue }
+            if let definition = shared.definition, !supports(definition) { continue }
+            guard let previous = baseline[id], local[id]?.definition != previous.definition else { continue }
+            let update = CloudService(definition: local[id]?.definition, position: shared.position)
+            if update != shared { updates[id] = update }
+        }
+
+        let common = Set(local.keys.filter { id in
+            guard baseline[id]?.definition != nil, let definition = remote[id]?.definition else { return false }
+            return supports(definition)
+        })
+        let added = Set(updates.keys.filter { remote[$0] == nil })
+        let adjustable = common.union(added)
+        let desired = orderedIDs(local).filter(adjustable.contains)
+        let sharedOrder = orderedIDs(remote.merging(updates) { shared, _ in shared })
+            .filter(adjustable.contains)
+        if !added.isEmpty || desired.filter(common.contains) != orderedIDs(baseline).filter(common.contains) {
+            let slots = sharedOrder.compactMap { (remote[$0] ?? updates[$0])?.position }
+            for (id, position) in zip(desired, slots) {
+                guard let record = updates[id] ?? remote[id] else { continue }
+                let update = CloudService(definition: record.definition, position: position)
+                if update != remote[id] { updates[id] = update }
+            }
+        }
+        return updates
+    }
+}
 
 enum SignInMode: String, Codable {
     case terminal, browser
@@ -44,6 +196,9 @@ struct Service: Identifiable, Codable, Equatable {
     var name = ""
     var command = ""
     var directory = ""
+    var directoryBookmark: Data?
+    var sshIdentityBookmark: Data?
+    var sshKnownHostsBookmark: Data?
     var authCommand = ""
     var authCheck = ""
     var signInMode: SignInMode?
@@ -51,10 +206,37 @@ struct Service: Identifiable, Codable, Equatable {
     var showsInMenuBar: Bool?
     var usesKeychainSecret: Bool?
 
-    static func requiresExplicitServingFolder(_ command: String) -> Bool {
-        command.range(of: #"^python3 -m http\.server [0-9]+ --bind 127\.0\.0\.1$"#, options: .regularExpression) != nil
+    @MainActor
+    mutating func authorizeWorkingFolder(_ folder: URL) throws {
+        guard Services.isSandboxed else {
+            directory = folder.path
+            directoryBookmark = nil
+            return
+        }
+        let bookmark = try folder.bookmarkData(options: [.withSecurityScope],
+                                               includingResourceValuesForKeys: nil, relativeTo: nil)
+        directory = folder.path
+        directoryBookmark = bookmark
     }
 
+    static func staticFileServerPort(_ command: String) -> UInt16? {
+        let parts = command.split(separator: " ")
+        let port: Substring
+        if parts.count == 2, parts[0] == "serviceswitch-static-server" {
+            port = parts[1]
+        } else if parts.count == 6, Array(parts.prefix(3)) == ["python3", "-m", "http.server"],
+                  Array(parts.suffix(2)) == ["--bind", "127.0.0.1"] {
+            port = parts[3]
+        } else {
+            return nil
+        }
+        guard let number = UInt16(port), number > 0 else { return nil }
+        return number
+    }
+
+    static func requiresExplicitServingFolder(_ command: String) -> Bool {
+        staticFileServerPort(command) != nil
+    }
 
     var workingDirectory: String {
         directory.isEmpty ? FileManager.default.homeDirectoryForCurrentUser.path : NSString(string: directory).expandingTildeInPath
@@ -144,6 +326,25 @@ final class Services: ObservableObject {
         didSet { preferences.set(menuBarIcon.storedValue, forKey: Self.menuBarIconKey) }
     }
 
+    @Published private(set) var cloudSyncEnabled = false
+    @Published private(set) var cloudSyncRunning = false
+    @Published private(set) var cloudSyncStatus: String?
+    private var cloudSyncTask: Task<Void, Never>?
+    private var cloudSyncGeneration = UUID()
+    private static let cloudEnabledKey = "cloudServiceSyncEnabled"
+    private static let cloudBaselineKey = "cloudServiceSyncBaseline"
+    private static let cloudAccountKey = "cloudServiceSyncAccount"
+    private static let cloudContainer = "iCloud.hgc.serviceswitch.app"
+    private static let portableFileLimit = 2_097_152
+
+    static var cloudSyncAvailable: Bool {
+        guard let task = SecTaskCreateFromSelf(nil),
+              let ids = SecTaskCopyValueForEntitlement(task, "com.apple.developer.icloud-container-identifiers" as CFString, nil) as? [String],
+              let services = SecTaskCopyValueForEntitlement(task, "com.apple.developer.icloud-services" as CFString, nil) as? [String]
+        else { return false }
+        return ids.contains(cloudContainer) && services.contains("CloudKit")
+    }
+
     private static let menuBarIconKey = "menuBarIcon"
     private static let menuBarStatusKey = "showsMenuBarStatus"
     private let preferences: UserDefaults
@@ -151,6 +352,7 @@ final class Services: ObservableObject {
     private let reportIncident: (Service, ServiceIncident) -> Void
     private var jobs: [UUID: Task<Void, Never>] = [:]
     private var groups: [UUID: pid_t] = [:]
+    private var sshStaging: [UUID: URL] = [:]
     private var stopDeadlines: [UUID: Date] = [:]
     private var loadFailed = false
 
@@ -182,7 +384,218 @@ final class Services: ObservableObject {
         }
     }
 
+    func resumeCloudSync() {
+        guard Self.cloudSyncAvailable, preferences.bool(forKey: Self.cloudEnabledKey), !loadFailed else { return }
+        cloudSyncEnabled = true
+        cloudSyncTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.syncServices()
+                do { try await Task.sleep(for: .seconds(45)) }
+                catch { return }
+            }
+        }
+    }
+
+    func setCloudSyncEnabled(_ enabled: Bool) {
+        guard Self.cloudSyncAvailable else { return }
+        preferences.set(enabled, forKey: Self.cloudEnabledKey)
+        cloudSyncGeneration = UUID()
+        cloudSyncTask?.cancel()
+        cloudSyncTask = nil
+        cloudSyncEnabled = false
+        cloudSyncStatus = nil
+        if enabled {
+            resumeCloudSync()
+        } else {
+            preferences.removeObject(forKey: Self.cloudBaselineKey)
+            preferences.removeObject(forKey: Self.cloudAccountKey)
+        }
+    }
+
+    private func cloudSnapshot() -> [String: CloudService] {
+        var snapshot: [String: CloudService] = [:]
+        for (position, service) in entries.enumerated() where ServiceSwitchEdition.supports(service) {
+            snapshot[service.id.uuidString] = CloudService(definition: PortableService(service), position: position)
+        }
+        return snapshot
+    }
+
+    func syncServices() async {
+        guard cloudSyncEnabled, !cloudSyncRunning, !loadFailed else { return }
+        cloudSyncRunning = true
+        let generation = cloudSyncGeneration
+        defer { cloudSyncRunning = false }
+        do {
+            let container = CKContainer(identifier: Self.cloudContainer)
+            guard try await container.accountStatus() == .available else {
+                throw SignInError(message: L10n.text("Sign in to iCloud to sync services."))
+            }
+            let account = try await container.userRecordID().recordName
+            if let previous = preferences.string(forKey: Self.cloudAccountKey), previous != account {
+                throw SignInError(message: L10n.text("The iCloud account changed. Turn sync off and review your services before enabling it for this account."))
+            }
+            try Task.checkCancellation()
+            guard cloudSyncEnabled, generation == cloudSyncGeneration else { return }
+            preferences.set(account, forKey: Self.cloudAccountKey)
+
+            func verifyAccount() async throws {
+                guard try await container.userRecordID().recordName == account else {
+                    throw SignInError(message: L10n.text("The iCloud account changed. Turn sync off and review your services before enabling it for this account."))
+                }
+                try Task.checkCancellation()
+            }
+
+            let database = container.privateCloudDatabase
+            let zone = CKRecordZone(zoneName: "ServiceSwitchServices")
+            do { _ = try await database.recordZone(for: zone.zoneID) }
+            catch let error as CKError where error.code == .zoneNotFound {
+                try await verifyAccount()
+                guard cloudSyncEnabled, generation == cloudSyncGeneration else { return }
+                _ = try await database.save(zone)
+            }
+            var records: [String: CKRecord] = [:]
+            var token: CKServerChangeToken?
+            var more = true
+            while more {
+                try Task.checkCancellation()
+                let changes = try await database.recordZoneChanges(inZoneWith: zone.zoneID, since: token)
+                for (key, result) in changes.modificationResultsByID {
+                    let record = try result.get().record
+                    if record.recordType == "ServiceDefinition" { records[key.recordName] = record }
+                }
+                for deletion in changes.deletions { records[deletion.recordID.recordName] = nil }
+                token = changes.changeToken
+                more = changes.moreComing
+            }
+
+            let decoder = JSONDecoder()
+            let encoder = JSONEncoder()
+            let baseline = preferences.data(forKey: Self.cloudBaselineKey)
+                .flatMap { try? decoder.decode([String: CloudService].self, from: $0) } ?? [:]
+            let local = cloudSnapshot()
+            let remote = try records.mapValues { record -> CloudService in
+                guard let payload = record["payload"] as? Data else { throw CocoaError(.fileReadCorruptFile) }
+                let value = try decoder.decode(CloudService.self, from: payload)
+                if let id = value.definition?.id, id.uuidString != record.recordID.recordName {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                return value
+            }
+            var merged = remote
+            var writes: [CKRecord] = []
+            let updates = CloudServiceMerge.updates(local: local, baseline: baseline, remote: remote) {
+                ServiceSwitchEdition.supports($0.applied(to: nil))
+            }
+            for (id, value) in updates {
+                let record = records[id] ?? CKRecord(recordType: "ServiceDefinition",
+                    recordID: CKRecord.ID(recordName: id, zoneID: zone.zoneID))
+                record["payload"] = try encoder.encode(value) as CKRecordValue
+                writes.append(record)
+                merged[id] = value
+            }
+            for offset in stride(from: 0, to: writes.count, by: 100) {
+                try await verifyAccount()
+                guard cloudSyncEnabled, generation == cloudSyncGeneration else { return }
+                let batch = Array(writes[offset..<min(offset + 100, writes.count)])
+                let result = try await database.modifyRecords(saving: batch, deleting: [])
+                for saved in result.saveResults.values { _ = try saved.get() }
+            }
+            try await verifyAccount()
+            guard cloudSyncEnabled, generation == cloudSyncGeneration else { return }
+
+            var deferredIDs = Set<String>()
+            let current = cloudSnapshot()
+            let previousEntries = Dictionary(entries.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { first, _ in first })
+            var next = entries.filter {
+                !ServiceSwitchEdition.supports($0) && merged[$0.id.uuidString] == nil
+            }
+            let candidates = merged.merging(current) { shared, _ in shared }
+            for id in CloudServiceMerge.orderedIDs(candidates) {
+                let existing = previousEntries[id]
+                if current[id] != local[id] || (existing.map { jobs[$0.id] != nil } ?? false) {
+                    if let existing { next.append(existing) }
+                    // Preserve newer local edits and retry incoming active-service changes later.
+                    deferredIDs.insert(id)
+                    continue
+                }
+                if let definition = merged[id]?.definition {
+                    let service = definition.applied(to: existing)
+                    if ServiceSwitchEdition.supports(service) { next.append(service) }
+                } else if remote[id] == nil, let existing {
+                    next.append(existing)
+                }
+            }
+            if next != entries, !persist(next) {
+                throw SignInError(message: storageError ?? L10n.text("Could not save synced services."))
+            }
+            var applied = merged.filter { _, record in record.definition == nil }
+            applied.merge(cloudSnapshot()) { _, current in current }
+            for id in deferredIDs { applied[id] = local[id] ?? baseline[id] }
+            preferences.set(try encoder.encode(applied), forKey: Self.cloudBaselineKey)
+            cloudSyncStatus = L10n.text("Services synced to iCloud.")
+        } catch {
+            if !Task.isCancelled, cloudSyncEnabled, generation == cloudSyncGeneration { cloudSyncStatus = error.localizedDescription }
+        }
+    }
+
+    func exportServices(to url: URL) {
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(entries.map(PortableService.init))
+            guard data.count <= Self.portableFileLimit else {
+                throw SignInError(message: L10n.text("This service configuration exceeds the 2 MB transfer limit."))
+            }
+            try data.write(to: url, options: .atomic)
+            storageError = nil
+        } catch {
+            storageError = error.localizedDescription
+        }
+    }
+
+    func readServicesImport(from url: URL) throws -> ServiceImport {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        let limit = Self.portableFileLimit
+        guard let data = try file.read(upToCount: limit + 1), data.count <= limit else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let decoded = try JSONDecoder().decode([PortableService].self, from: data)
+        guard Set(decoded.map(\.id)).count == decoded.count else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let supported = decoded.filter { ServiceSwitchEdition.supports($0.applied(to: nil)) }
+        return ServiceImport(services: supported, skipped: decoded.count - supported.count)
+    }
+
+    func runningImportCount(_ selection: ServiceImport) -> Int {
+        selection.services.filter { jobs[$0.id] != nil }.count
+    }
+
+    func importServices(_ selection: ServiceImport) {
+        var updated = entries
+        var skipped = selection.skipped
+        for definition in selection.services {
+            if let index = updated.firstIndex(where: { $0.id == definition.id }) {
+                guard jobs[definition.id] == nil else {
+                    skipped += 1
+                    continue
+                }
+                updated[index] = definition.applied(to: updated[index])
+            } else {
+                updated.append(definition.applied(to: nil))
+            }
+        }
+        if persist(updated), skipped != 0 {
+            storageError = L10n.text("Some services were skipped because they are running or unavailable in this edition.")
+        }
+    }
+
     func save(_ service: Service) -> Bool {
+        guard ServiceSwitchEdition.supports(service) else {
+            storageError = ServiceSwitchEdition.unavailableMessage
+            return false
+        }
         var updated = entries
         if let index = updated.firstIndex(where: { $0.id == service.id }) {
             updated[index] = service
@@ -192,11 +605,16 @@ final class Services: ObservableObject {
         return persist(updated)
     }
 
-    func saveEditor(_ service: Service, secret: String) -> Bool {
+    func saveEditor(_ service: Service, secret: String, passedLiveTest: Bool = false) -> Bool {
         guard !loadFailed else { return false }
-        let hadCredential = entries.first { $0.id == service.id }?.usesKeychainSecret == true
+        guard ServiceSwitchEdition.supports(service) else {
+            storageError = ServiceSwitchEdition.unavailableMessage
+            return false
+        }
+        let previousService = entries.first { $0.id == service.id }
+        let hadCredential = previousService?.usesKeychainSecret == true
         do {
-            let replacesCredential = service.usesKeychainSecret == true && !secret.isEmpty
+            let replacesCredential = !ServiceSwitchEdition.isLite && service.usesKeychainSecret == true && !secret.isEmpty
             let previous = replacesCredential ? try ServiceKeychain.getIfPresent(service.id) : nil
             if replacesCredential { try ServiceKeychain.set(secret, for: service.id) }
             guard save(service) else {
@@ -210,7 +628,11 @@ final class Services: ObservableObject {
                 }
                 return false
             }
-            if hadCredential && service.usesKeychainSecret != true {
+            if jobs[service.id] == nil, case .failed = state(service),
+               passedLiveTest || replacesCredential || previousService != service {
+                states[service.id] = .off
+            }
+            if !ServiceSwitchEdition.isLite && hadCredential && service.usesKeychainSecret != true {
                 do { try ServiceKeychain.remove(service.id) }
                 catch { storageError = error.localizedDescription }
             }
@@ -224,7 +646,7 @@ final class Services: ObservableObject {
     func remove(_ service: Service) -> Bool {
         guard jobs[service.id] == nil else { return false }
         guard persist(entries.filter { $0.id != service.id }) else { return false }
-        if service.usesKeychainSecret == true {
+        if !ServiceSwitchEdition.isLite && service.usesKeychainSecret == true {
             do { try ServiceKeychain.remove(service.id) }
             catch { storageError = error.localizedDescription }
         }
@@ -247,7 +669,11 @@ final class Services: ObservableObject {
         guard !loadFailed else { return false }
         do {
             try JSONEncoder().encode(updated).write(to: folder.appending(path: "services.json"), options: .atomic)
+            let oldCommands = Dictionary(entries.map { ($0.id, $0.command) }, uniquingKeysWith: { first, _ in first })
             entries = updated
+            for service in updated where oldCommands[service.id] != service.command && jobs[service.id] == nil {
+                if case .failed = states[service.id] { states[service.id] = .off }
+            }
             storageError = nil
             return true
         } catch {
@@ -310,7 +736,8 @@ final class Services: ObservableObject {
     }
 
     func startConfiguredServices() {
-        for service in entries where service.startsAtLogin == true && jobs[service.id] == nil {
+        for service in entries where service.startsAtLogin == true && jobs[service.id] == nil
+            && ServiceSwitchEdition.supports(service) {
             start(service, automatic: true)
         }
     }
@@ -318,6 +745,7 @@ final class Services: ObservableObject {
     func terminate() {
         jobs.values.forEach { $0.cancel() }
         groups.values.forEach { kill(-$0, SIGKILL) }
+        for directory in sshStaging.values { try? FileManager.default.removeItem(at: directory) }
     }
 
     private func run(_ service: Service, automatic: Bool, allowsInteractiveSignIn: Bool) async {
@@ -327,8 +755,15 @@ final class Services: ObservableObject {
             stopDeadlines[id] = nil
         }
         do {
-            let secret = service.usesKeychainSecret == true ? try ServiceKeychain.get(id) : nil
+            let (service, scope) = try resolveWorkingFolder(for: service)
+            defer { scope?.stopAccessingSecurityScopedResource() }
+            let secret = !ServiceSwitchEdition.isLite && service.usesKeychainSecret == true ? try ServiceKeychain.get(id) : nil
             try await prepare(service, secret: secret, allowsInteractiveSignIn: allowsInteractiveSignIn)
+            if let port = Service.staticFileServerPort(service.command) {
+                try await runStaticServer(service, port: port, ready: { self.states[id] = .running })
+                try Task.checkCancellation()
+                throw SignInError(message: L10n.text("The static file server stopped unexpectedly."))
+            }
             let status = try await execute(service.command, service: service, secret: secret, showRunning: true)
             try Task.checkCancellation()
             let message = exitMessage(status)
@@ -357,7 +792,9 @@ final class Services: ObservableObject {
               phase: @escaping (ServiceState) -> Void = { _ in },
               output: @escaping (String) -> Void = { _ in }) async throws {
         guard !loadFailed else { throw CocoaError(.fileReadNoPermission) }
-        var sample = draft
+        let (resolved, scope) = try resolveWorkingFolder(for: draft)
+        defer { scope?.stopAccessingSecurityScopedResource() }
+        var sample = resolved
         sample.id = UUID()
         let id = sample.id
         defer {
@@ -367,37 +804,103 @@ final class Services: ObservableObject {
             if Launcher.isOwnedRegularFile(url) { try? FileManager.default.removeItem(at: url) }
         }
         let secret: String?
-        if draft.usesKeychainSecret == true {
+        if !ServiceSwitchEdition.isLite && draft.usesKeychainSecret == true {
             secret = input.isEmpty ? try ServiceKeychain.get(draft.id) : input
         } else {
             secret = nil
         }
         phase(sample.authCommand.isEmpty ? .starting : .checking)
         try await prepare(sample, secret: secret, testPhase: phase, output: output)
+        if let port = Service.staticFileServerPort(sample.command) {
+            try await runStaticServer(sample, port: port, sample: true, ready: { phase(.running) })
+            return
+        }
         phase(.running)
         let status = try await execute(sample.command, service: sample, secret: secret, sampleDuration: .seconds(3), output: output)
         try Task.checkCancellation()
         if let status { throw SignInError(message: exitMessage(status)) }
     }
 
+    private func runStaticServer(_ service: Service, port: UInt16, sample: Bool = false,
+                                 ready: () -> Void) async throws {
+        try Task.checkCancellation()
+        let server = try StaticFileServer(directory: service.workingDirectory, port: port)
+        var events = server.start().makeAsyncIterator()
+        defer { server.stop() }
+        guard try await events.next() != nil else { throw CancellationError() }
+        ready()
+        if sample {
+            try await Task.sleep(for: .seconds(3))
+        } else {
+            _ = try await events.next()
+        }
+    }
+
     private func exitMessage(_ status: Int32) -> String {
         if status & 0x7f == 0 {
-            return L10n.format("Exited with code %d", status >> 8)
+            let code = status >> 8
+            if Self.isSandboxed && (code == 126 || code == 127) {
+                return L10n.format("Exited with code %d. Check the log for a missing command or an executable blocked by App Sandbox.", code)
+            }
+            return L10n.format("Exited with code %d", code)
         }
         return L10n.format("Stopped by signal %d", status & 0x7f)
     }
 
+    static let isSandboxed: Bool = {
+        guard let task = SecTaskCreateFromSelf(nil) else { return false }
+        return SecTaskCopyValueForEntitlement(task, "com.apple.security.app-sandbox" as CFString, nil) as? Bool == true
+    }()
+
+    func requiresWorkingFolderAuthorization(_ service: Service) -> Bool {
+        guard Self.isSandboxed, service.directoryBookmark == nil,
+              !service.directory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        let container = URL.applicationSupportDirectory
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .resolvingSymlinksInPath().standardizedFileURL.path
+        let folder = URL(fileURLWithPath: service.workingDirectory, isDirectory: true)
+            .resolvingSymlinksInPath().standardizedFileURL.path
+        return folder != container && !folder.hasPrefix(container + "/")
+    }
+
     func checkConfiguration(_ service: Service) throws {
+        let (_, scope) = try resolveWorkingFolder(for: service)
+        scope?.stopAccessingSecurityScopedResource()
+    }
+
+    private func resolveWorkingFolder(for service: Service) throws -> (Service, URL?) {
+        guard ServiceSwitchEdition.supports(service) else {
+            throw SignInError(message: ServiceSwitchEdition.unavailableMessage)
+        }
         if Service.requiresExplicitServingFolder(service.command),
            service.directory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw SignInError(message: L10n.text("Choose a working folder for the Python file server."))
         }
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: service.workingDirectory, isDirectory: &isDirectory),
-              isDirectory.boolValue else {
-            throw CocoaError(.fileNoSuchFile, userInfo: [NSLocalizedDescriptionKey: L10n.text("Working directory unavailable")])
+
+        guard !requiresWorkingFolderAuthorization(service) else {
+            throw SignInError(message: L10n.text("Authorize the working folder in Settings before starting this service."))
         }
 
+        var resolved = service
+        var scope: URL?
+        if Self.isSandboxed, let bookmark = service.directoryBookmark {
+            var stale = false
+            guard let folder = try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI],
+                                        relativeTo: nil, bookmarkDataIsStale: &stale),
+                  !stale, folder.startAccessingSecurityScopedResource() else {
+                throw SignInError(message: L10n.text("Working folder access expired. Choose the folder again in Settings."))
+            }
+            scope = folder
+            resolved.directory = folder.path
+        }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: resolved.workingDirectory, isDirectory: &isDirectory),
+              isDirectory.boolValue,
+              FileManager.default.isReadableFile(atPath: resolved.workingDirectory) else {
+            scope?.stopAccessingSecurityScopedResource()
+            throw SignInError(message: L10n.text("Working folder unavailable. Choose it again in Settings."))
+        }
+        return (resolved, scope)
     }
 
     private func prepare(_ service: Service, secret: String?, allowsInteractiveSignIn: Bool = true,
@@ -405,8 +908,7 @@ final class Services: ObservableObject {
                          output: ((String) -> Void)? = nil) async throws {
         let id = service.id
         try Task.checkCancellation()
-        try checkConfiguration(service)
-        if !service.authCommand.isEmpty {
+        if !ServiceSwitchEdition.isLite && !service.authCommand.isEmpty {
             var needsAuth = true
             if !service.authCheck.isEmpty {
                 let status = try await execute(service.authCheck, service: service, secret: secret, output: output)
@@ -446,8 +948,31 @@ final class Services: ObservableObject {
         try Task.checkCancellation()
         let id = service.id
         let capture = output.map { _ in Launcher.OutputCapture() }
-        let pid = try Launcher.start(command: command, directory: service.workingDirectory,
+        defer {
+            if let staged = sshStaging.removeValue(forKey: id) {
+                try? FileManager.default.removeItem(at: staged)
+            }
+        }
+        let pid: pid_t
+        if let tunnel = LiteSSHTunnel(command: command), command == service.command {
+            let staging = FileManager.default.temporaryDirectory
+                .appending(path: "ServiceSwitch-ssh-\(UUID().uuidString)", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+            sshStaging[id] = staging
+            let key = staging.appending(path: "identity")
+            let hosts = staging.appending(path: "known_hosts")
+            try stageSSHFile(service.sshIdentityBookmark, to: key)
+            try stageSSHFile(service.sshKnownHostsBookmark, to: hosts)
+            pid = try Launcher.startSSH(arguments: tunnel.arguments(key: key, knownHosts: hosts),
+                                        log: log(service), capture: capture)
+        } else {
+            guard !ServiceSwitchEdition.isLite else {
+                throw SignInError(message: ServiceSwitchEdition.unavailableMessage)
+            }
+            pid = try Launcher.start(command: command, directory: service.workingDirectory,
                                      log: log(service), secret: secret, capture: capture)
+        }
         groups[id] = pid
         if showRunning { states[id] = .running }
         defer { groups[id] = nil }
@@ -490,6 +1015,29 @@ final class Services: ObservableObject {
             if !text.isEmpty { output(text) }
         }
         return observedSample ? nil : status
+    }
+
+    private func stageSSHFile(_ bookmark: Data?, to destination: URL) throws {
+        let error = SignInError(message: L10n.text("Select the SSH private key and known hosts file again in Settings."))
+        guard let bookmark else { throw error }
+        var stale = false
+        guard let source = try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI],
+                                    relativeTo: nil, bookmarkDataIsStale: &stale),
+              !stale, source.startAccessingSecurityScopedResource() else { throw error }
+        defer { source.stopAccessingSecurityScopedResource() }
+        let descriptor = open(source.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else { throw error }
+        let input = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? input.close() }
+        var info = stat()
+        let limit = 1_048_576
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              let data = try input.read(upToCount: limit + 1), !data.isEmpty, data.count <= limit else { throw error }
+        let outputFD = open(destination.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard outputFD >= 0 else { throw error }
+        let output = FileHandle(fileDescriptor: outputFD, closeOnDealloc: true)
+        defer { try? output.close() }
+        try output.write(contentsOf: data)
     }
 
     private func groupHasChildren(_ pid: pid_t) -> Bool {

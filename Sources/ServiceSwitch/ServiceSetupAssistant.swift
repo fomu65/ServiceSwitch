@@ -7,7 +7,7 @@ struct ServiceSetupSuggestion {
     let values: [String: String]
 
     init?(templateID: String, candidates: [(String, String)], description: String) {
-        guard let template = ServiceTemplate.library.first(where: { $0.id == templateID }) else { return nil }
+        guard let template = ServiceTemplate.available.first(where: { $0.id == templateID }) else { return nil }
         self.template = template
         var values: [String: String] = [:]
         for (key, candidate) in candidates {
@@ -34,7 +34,7 @@ struct ServiceSetupSuggestion {
 extension ServiceSetupSuggestion {
     @MainActor
     static func generate(from input: String) async throws -> Self? {
-        let catalog = ServiceTemplate.library.map { template in
+        let catalog = ServiceTemplate.available.map { template in
             let fields = template.fields.map { field in
                 let choices = field.choices.isEmpty ? "" : " [\(field.choices.joined(separator: ", "))]"
                 return "\(field.id): \(field.label)\(choices)"
@@ -157,7 +157,7 @@ struct ServiceSetupAssistant: View {
             do {
                 suggestion = try await ServiceSetupSuggestion.generate(from: input)
                 if suggestion == nil {
-                    message = L10n.text("No matching template. Choose a template or use Custom Command.")
+                    message = L10n.text(ServiceSwitchEdition.isLite ? "No matching template." : "No matching template. Choose a template or use Custom Command.")
                 }
             } catch {
                 if !Task.isCancelled {

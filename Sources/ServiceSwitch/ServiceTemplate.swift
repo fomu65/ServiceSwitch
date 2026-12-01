@@ -52,27 +52,47 @@ struct ServiceTemplate: Identifiable {
     }
 
     private static let ssh = [
-        "ssh", "-N", "-S", "none", "-o", "ForkAfterAuthentication=no", "-o", "BatchMode=yes",
+        "/usr/bin/ssh", "-N", "-S", "none", "-o", "ForkAfterAuthentication=no", "-o", "BatchMode=yes",
         "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=30"
     ]
+    private static let sshConfig = TemplateField(
+        id: "ssh-config-file", label: L10n.text("SSH config file (optional)"),
+        placeholder: "/path/to/config", required: false
+    )
+
+    private static func sshCommand(_ values: [String: String]) -> [String] {
+        guard let config = values[sshConfig.id], !config.isEmpty else { return ssh }
+        return ssh + ["-F", config]
+    }
+
     private static let localPort = TemplateField(id: "local", label: L10n.text("Local port"), placeholder: "15432")
     private static let remotePort = TemplateField(id: "remote", label: L10n.text("Destination port"), placeholder: "5432")
+
+    static var available: [Self] {
+        ServiceSwitchEdition.isLite ? library.filter { ["static", "ssh-local"].contains($0.id) } : library
+    }
 
     static let library: [Self] = [
         Self(id: "ssh-config", name: L10n.text("SSH from Config"),
              guidance: L10n.text("Use a host alias with forwarding already configured. This uses SSH key or agent authentication."),
-             fields: [.init(id: "host", label: L10n.text("SSH host alias"), placeholder: "work-tunnel")]) { values in
+             fields: [.init(id: "host", label: L10n.text("SSH host alias"), placeholder: "work-tunnel"), sshConfig]) { values in
             guard let host = operand(values["host"]) else { return nil }
-            return ssh + ["--", host]
+            return sshCommand(values) + ["--", host]
         },
         Self(id: "ssh-local", name: L10n.text("SSH Local Tunnel"),
              guidance: L10n.text("The local listener is bound to 127.0.0.1. This uses SSH key or agent authentication."),
              fields: [.init(id: "host", label: L10n.text("Bastion"), placeholder: "user@bastion"), localPort,
-                      .init(id: "destination", label: L10n.text("Destination host"), placeholder: "internal-host"), remotePort]) { values in
+                      .init(id: "destination", label: L10n.text("Destination host"), placeholder: "internal-host"), remotePort] + (ServiceSwitchEdition.isLite
+                      ? [.init(id: "ssh-port", label: L10n.text("SSH port"), initial: "22")]
+                      : [sshConfig])) { values in
             guard let host = operand(values["host"]), let destination = operand(values["destination"]),
                   let local = port(values["local"]), let remote = port(values["remote"]) else { return nil }
+            if ServiceSwitchEdition.isLite {
+                let command = ["serviceswitch-ssh-local", host, local, destination, remote, values["ssh-port"] ?? "22"]
+                return LiteSSHTunnel(command: command.joined(separator: " ")) == nil ? nil : command
+            }
             let target = destination.contains(":") && !destination.hasPrefix("[") ? "[\(destination)]" : destination
-            return ssh + ["-L", "127.0.0.1:\(local):\(target):\(remote)", "--", host]
+            return sshCommand(values) + ["-L", "127.0.0.1:\(local):\(target):\(remote)", "--", host]
         },
         Self(id: "kubernetes", name: L10n.text("Kubernetes Port Forward"),
              fields: [.init(id: "context", label: L10n.text("Context (optional)"), placeholder: L10n.text("Current context"), required: false),
@@ -95,10 +115,10 @@ struct ServiceTemplate: Identifiable {
                   let script = operand(values["script"]) else { return nil }
             return [manager, "run", script]
         },
-        Self(id: "static", name: L10n.text("Python Static File Server"), usesProjectFolder: true,
+        Self(id: "static", name: L10n.text("Static File Server"), usesProjectFolder: true,
              fields: [.init(id: "local", label: L10n.text("Local port"), initial: "8000")]) { values in
             guard let local = port(values["local"]) else { return nil }
-            return ["python3", "-m", "http.server", local, "--bind", "127.0.0.1"]
+            return ["serviceswitch-static-server", local]
         },
         Self(id: "aws", name: L10n.text("AWS SSM Port Forward"),
              guidance: L10n.text("Requires the AWS CLI and Session Manager plugin. Leave destination host blank to forward to a port on the managed target."),

@@ -31,15 +31,12 @@ struct Smoke {
     @MainActor
     private static func run(_ scenario: Scenario) async throws {
         let folder = URL(fileURLWithPath: scenario.folder)
-        var command = scenario.command
-        if let template = scenario.template {
-            command = ServiceTemplate.library.first { $0.id == template }?.command(values: scenario.values ?? [:])
-        }
-        guard var command else { throw failure("Missing or invalid command for \(scenario.name)") }
-        if let sshConfig = scenario.sshConfig {
-            guard command.hasPrefix("ssh ") else { throw failure("Expected an SSH command") }
-            command = "ssh -F \(Launcher.quote(sshConfig)) " + command.dropFirst(4)
-        }
+        var values = scenario.values ?? [:]
+        if let config = scenario.sshConfig { values["ssh-config-file"] = config }
+        let command = scenario.template.flatMap { id in
+            ServiceTemplate.library.first { $0.id == id }?.command(values: values)
+        } ?? scenario.command
+        guard let command else { throw failure("Missing or invalid command for \(scenario.name)") }
 
         let service = Service(name: scenario.name, command: command, directory: folder.path)
         let storage = folder.deletingLastPathComponent().appending(path: "settings-\(UUID())")

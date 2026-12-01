@@ -8,7 +8,7 @@ On macOS 26 or later, **Add with Apple Intelligence** uses the on-device Apple I
 
 In the editor, use **Test → Check Configuration** to validate the draft without executing a command. **Run Live Test** uses the draft’s configured directory, sign-in and service commands. Use a disposable project for commands that can change existing resources. A startup check passes when the command stays running for three seconds, then ServiceSwitch stops its process group. This check does not verify endpoint readiness. **View Test Output** shows a bounded excerpt of locally captured output with the configured credential redacted. Terminal sign-in output stays in Terminal. During Terminal sign-in, **Stop Waiting** ends the test in ServiceSwitch. Press Control-C in Terminal to stop the sign-in command.
 
-Use a foreground command. The Python Static File Server template requires a working folder. ServiceSwitch tracks that process and stops its process group when you switch it off or quit. It uses a zsh login shell, so command paths can be configured in your login shell files. A blank working directory uses your home folder.
+The built-in **Static File Server** listens on IPv4 loopback and serves the selected working folder. Open its **Local address** in a browser. Directories use `index.html` when the URL ends in a slash. The server does not list directories or follow symbolic links. Existing commands saved by the former Python Static File Server template use the built-in server. For **Custom Command**, use a foreground command. ServiceSwitch tracks that process and stops its process group when you switch it off or quit. It uses a zsh login shell, so command paths can be configured in your login shell files. A blank working directory uses your home folder.
 
 For CLIs that need sign-in, enter their interactive login command. If they also have a status command, enter it as the sign-in check. A zero exit code skips sign-in. Otherwise, ServiceSwitch runs the sign-in command and starts the service after it exits successfully. Choose **Terminal** for prompts or **Browser** for a CLI login command that opens a browser and waits for the authentication callback. The CLI selects the browser, which is typically the macOS default. With no check, sign-in runs on each start. Turning the switch off while signing in cancels the pending service start. Use Control-C in Terminal to end an active sign-in command. ServiceSwitch stops waiting after five minutes.
 
@@ -47,9 +47,22 @@ Use `./scripts/test-local-services.sh ssh` to run an individual family. Other se
 
 ## Build locally
 
-Open `ServiceSwitch.xcodeproj` in Xcode 26 or later for Icon Composer support. Select the shared **ServiceSwitch** scheme and **My Mac**, then choose **Product → Run**. The app supports macOS 13 and later.
+Open `ServiceSwitch.xcodeproj` in Xcode 26 or later. Both editions support macOS 13 and later.
 
-For a local build without selecting a signing team, run `./scripts/build-app.sh` and open `dist/ServiceSwitch.app`. The script builds the same Xcode target and signs it ad hoc by default.
+| Xcode scheme | Edition | Bundle identifier |
+|---|---|---|
+| **ServiceSwitch Lite** | Sandboxed Mac App Store edition | `hgc.serviceswitch.app` |
+| **ServiceSwitch** | Direct-download edition with all templates and Custom Command | `local.serviceswitch.app` |
+
+Select the scheme, choose **My Mac**, then choose **Product → Run**. For a local direct-download build with ad hoc signing, run `./scripts/build-app.sh` and open `dist/ServiceSwitch.app`. The two editions use separate settings locations. Lite can import supported entries from a trusted ServiceSwitch configuration.
+
+## Export, import, and iCloud sync
+
+In Settings, use **Transfer → Export Services…** to save a readable JSON backup, including to iCloud Drive. **Import Services…** previews additions and updates, then merges by service ID. It skips unsupported entries and entries that are running. An export contains names, commands, and menu visibility. It omits working-folder paths, bookmarks, private keys, Keychain credentials, sign-in commands, and start-on-launch settings. Remove any secrets written directly into command text before exporting or syncing.
+
+Automatic sync is opt-in in **Settings → iCloud**. It uses the private database of CloudKit container `iCloud.hgc.serviceswitch.app`, one record per service, and syncs while ServiceSwitch is running. Local edits take precedence if both Macs change the same service between syncs. A new or changed command arrives with Start on launch off and needs any machine-local authorization again. Running services keep their configuration until they stop. You can use Lite on one Mac and the direct-download edition on another with the same iCloud account. Lite shows supported services and leaves Full-only services in iCloud. Reordering in Lite rearranges the shared services in their existing slots, preserving the positions of Full-only services. If a service changes to a Full-only command, it disappears from Lite after it stops.
+
+To enable the control in a signed build, register the shared CloudKit container in the Apple Developer account and enable it for the edition's app ID. Use a provisioning profile that grants the container and point that configuration's `CODE_SIGN_ENTITLEMENTS` at `ServiceSwitch.Lite.CloudKit.entitlements` or `ServiceSwitch.Direct.CloudKit.entitlements`. Initialize the `ServiceDefinition` record type with a development sync and deploy the schema before distribution. For direct download, set `SERVICESWITCH_CLOUDKIT_PROFILE` to the Developer ID provisioning profile for `local.serviceswitch.app` when running `scripts/build-release.sh`. The build embeds the profile and signs the app for the production CloudKit environment. The default builds keep iCloud sync disabled until provisioned.
 
 ## Credentials and logs
 
@@ -57,11 +70,21 @@ Edit a service and enable **Use a Keychain credential** to store one credential 
 
 Service logs are capped at 1 MiB and replaced on each command phase. The exact Keychain credential is redacted from captured output. Output that encodes or transforms a credential can still contain sensitive data.
 
+## App Sandbox compatibility
+
+ServiceSwitch Lite supports **Static File Server** and **SSH Local Tunnel**. Its template picker, setup assistant, and Shortcuts only expose supported services. Existing external-command entries can be reviewed or removed in Lite Settings. Use the direct-download edition to run those entries.
+
+For a Lite tunnel, enter `user@hostname`, the SSH port, and the destination and local ports. Select a private key that can authenticate without an interactive passphrase and a known_hosts file containing the verified host key. Lite uses macOS OpenSSH with strict host-key checking and binds forwards to IPv4 loopback. It does not load SSH configuration directives or use agent authentication. **SSH from Config** remains in the direct-download edition.
+
+## Working folder access
+
+Use **Browse…** in a service editor to select its working folder, then save the service. For an existing path without a saved grant, **Authorize Folder…** starts the picker at that path. If you edit the path manually or import a service, select the folder again to grant access. ServiceSwitch reopens saved folder permissions for starts and tests.
+
+The grant applies to ServiceSwitch. Commands and any subprocesses remain subject to their macOS sandbox restrictions, including executable launch and network access.
+
 ## Distribute a release
 
-In Xcode, select the **ServiceSwitch** target. Set your Apple Developer team and registered bundle identifier under **Signing & Capabilities**, and check the version and build number under **General**. Choose **Product → Archive** to open the release in Organizer. The project uses `local.serviceswitch.app` for local builds. Changing the identifier can affect access to existing preferences, Keychain items, and login-item registration.
-
-An unsigned archive verifies the build and packaging. Distribution requires signing for the chosen channel. Mac App Store submission requires App Sandbox, and ServiceSwitch’s arbitrary CLI execution and working-directory access still need a sandbox compatibility review.
+For the Mac App Store, select the **ServiceSwitch Lite** scheme and choose **Product → Archive**. This uses the sandboxed **Lite Release** configuration. Verify the registered bundle ID and select App Store Connect distribution in Organizer.
 
 ### Direct distribution
 

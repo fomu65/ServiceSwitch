@@ -97,7 +97,7 @@ class Suite:
 
     def python(self):
         port = free_port()
-        self.probe("Python Static File Server", port, template="static", values={"local": str(port)})
+        self.probe("Static File Server", port, template="static", values={"local": str(port)})
 
     def custom(self):
         port = free_port()

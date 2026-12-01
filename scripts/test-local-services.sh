@@ -12,6 +12,7 @@ swiftc -parse-as-library \
     Sources/ServiceSwitch/L10n.swift \
     Sources/ServiceSwitch/ServiceKeychain.swift \
     Sources/ServiceSwitch/Services.swift \
+    Sources/ServiceSwitch/StaticFileServer.swift \
     Sources/ServiceSwitch/ServiceTemplate.swift \
     Tests/LocalServices/Smoke.swift \
     -o "$test_dir/service-smoke"

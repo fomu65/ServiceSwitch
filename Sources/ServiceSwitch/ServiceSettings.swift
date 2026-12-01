@@ -1,5 +1,6 @@
 import ServiceManagement
 import SwiftUI
+import UniformTypeIdentifiers
 
 private let supportContactURL = URL(string: "https://highgravityconsulting.com/#contact")!
 
@@ -24,7 +25,7 @@ final class ServiceSettingsWindows {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 650, height: 430),
                                   styleMask: [.titled, .closable, .resizable],
                                   backing: .buffered, defer: false)
-            window.title = L10n.text("ServiceSwitch Settings")
+            window.title = L10n.text(ServiceSwitchEdition.isLite ? "ServiceSwitch Lite Settings" : "ServiceSwitch Settings")
             window.isReleasedWhenClosed = false
             window.contentViewController = NSHostingController(rootView: SettingsView(
                 navigation: navigation, services: services,
@@ -105,6 +106,10 @@ private struct SettingsView: View {
         return entries
     }
 
+    @State private var pendingImport: ServiceImport?
+    @State private var confirmsImport = false
+    @State private var confirmsCloudSync = false
+
     let fitHeight: (CGFloat) -> Void
 
     var body: some View {
@@ -113,6 +118,11 @@ private struct SettingsView: View {
                 HStack {
                     Text("Services").font(.headline).accessibilityAddTraits(.isHeader)
                     Spacer()
+                    Menu("Transfer") {
+                        Button("Import Services…", action: chooseServicesFile)
+                        Button("Export Services…", action: exportServices)
+                            .disabled(services.entries.isEmpty)
+                    }
                     Button {
                         navigation.sheet = .add
                     } label: {
@@ -122,9 +132,11 @@ private struct SettingsView: View {
                 GroupBox {
                     VStack(spacing: 8) {
                         if services.entries.isEmpty {
-                            Text("No services yet")
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            HStack {
+                                Text("No services yet")
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                            }
                         }
                         ForEach(displayedServices) { service in
                             VStack(spacing: 8) {
@@ -157,6 +169,28 @@ private struct SettingsView: View {
                         .toggleStyle(TrailingSwitchStyle())
                 }
 
+                if Services.cloudSyncAvailable {
+                    settingsGroup("iCloud") {
+                        Toggle("Sync services across Macs", isOn: Binding(
+                            get: { services.cloudSyncEnabled },
+                            set: { enabled in
+                                if enabled { confirmsCloudSync = true }
+                                else { services.setCloudSyncEnabled(false) }
+                            }
+                        ))
+                        .toggleStyle(TrailingSwitchStyle())
+                        if services.cloudSyncEnabled {
+                            HStack {
+                                if let status = services.cloudSyncStatus {
+                                    Text(verbatim: status).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button("Sync Now") { Task { await services.syncServices() } }
+                                    .disabled(services.cloudSyncRunning)
+                            }
+                        }
+                    }
+                }
                 settingsGroup("Login") {
                     LaunchAtLoginControl()
                 }
@@ -176,6 +210,22 @@ private struct SettingsView: View {
                     Color.clear.preference(key: SettingsHeightKey.self, value: proxy.size.height)
                 }
             }
+        }
+        .confirmationDialog("Sync Services with iCloud?", isPresented: $confirmsCloudSync, titleVisibility: .visible) {
+            Button("Enable iCloud Sync") { services.setCloudSyncEnabled(true) }
+        } message: {
+            Text("Service definitions and command text will be stored in your private iCloud account. Remove any passwords or tokens embedded in commands before enabling sync.")
+        }
+        .alert("Import Services?", isPresented: $confirmsImport, presenting: pendingImport) { selection in
+            Button("Import") { services.importServices(selection); pendingImport = nil }
+                .disabled(selection.services.count == services.runningImportCount(selection))
+            Button("Cancel", role: .cancel) { pendingImport = nil }
+        } message: { selection in
+            let ids = Set(services.entries.map(\.id))
+            let running = services.runningImportCount(selection)
+            let updates = selection.services.filter { ids.contains($0.id) }.count - running
+            Text(verbatim: L10n.format("Add %d, update %d, skip %d running or unsupported. Import only configurations you trust.",
+                                      selection.services.count - updates - running, updates, selection.skipped + running))
         }
         .onPreferenceChange(SettingsHeightKey.self, perform: fitHeight)
         .frame(minWidth: 550, minHeight: 340)
@@ -250,11 +300,42 @@ private struct SettingsView: View {
         }
     }
 
+    private func chooseServicesFile() {
+        guard let window = NSApp.keyWindow else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.message = L10n.text("Choose a ServiceSwitch configuration you trust. New services and changed commands have Start on launch turned off.")
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                pendingImport = try services.readServicesImport(from: url)
+                confirmsImport = true
+            } catch {
+                services.storageError = error.localizedDescription
+            }
+        }
+    }
+
+    private func exportServices() {
+        guard let window = NSApp.keyWindow else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "ServiceSwitch-services.json"
+        panel.message = L10n.text("Exported commands are readable text. Remove any passwords or tokens embedded in commands before sharing this file.")
+        panel.beginSheetModal(for: window) { response in
+            if response == .OK, let url = panel.url { services.exportServices(to: url) }
+        }
+    }
+
     private func serviceRow(_ service: Service) -> some View {
         let state = services.state(service)
         let indicator = state.control
         let action = indicator.action ?? state.label
         let summary = [
+            !ServiceSwitchEdition.supports(service) ? L10n.text("Requires the direct-download edition") : nil,
+            services.requiresWorkingFolderAuthorization(service) ? L10n.text("Working folder needs authorization") : nil,
             service.showsInMenuBar == false ? L10n.text("Hidden from menu bar") : nil,
             service.startsAtLogin == true ? L10n.text("Start on launch") : nil
         ].compactMap { $0 }.joined(separator: " · ")
@@ -284,6 +365,7 @@ private struct SettingsView: View {
                     .labelStyle(.iconOnly)
             }
             .accessibilityLabel("Edit \(service.name)")
+            .accessibilityInputLabels([Text("Edit \(service.name)")])
             .accessibilityValue(Text(verbatim: state.label))
             .help("Edit")
             Button {
@@ -295,7 +377,8 @@ private struct SettingsView: View {
             .help(Text(verbatim: L10n.format("%@ (%@)", action, state.label)))
             .accessibilityValue(Text(verbatim: state.label))
             .accessibilityLabel(Text(verbatim: L10n.format("%@ (%@)", action, L10n.isolate(service.name))))
-            .disabled(indicator.action == nil)
+            .accessibilityInputLabels([Text(verbatim: L10n.format("%@ %@", action, L10n.isolate(service.name)))])
+            .disabled(indicator.action == nil || !ServiceSwitchEdition.supports(service))
         }
         .background {
             if draggedService == service.id {
@@ -365,7 +448,7 @@ private struct AboutSettings: View {
                     .frame(width: 104, height: 104)
                     .accessibilityHidden(true)
             }
-            Text("ServiceSwitch").font(.title.bold())
+            Text(verbatim: ServiceSwitchEdition.name).font(.title.bold())
             if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
                 Text("Version \(version)").foregroundStyle(.secondary)
             }
@@ -374,16 +457,18 @@ private struct AboutSettings: View {
                 Button("ServiceSwitch Help", action: showHelp).buttonStyle(.link)
             }
 
-            Divider().padding(.vertical, 4)
-            Link("Support ServiceSwitch with PayPal", destination: supportURL)
-            if let qrURL = Bundle.main.url(forResource: "support-qrcode", withExtension: "png"),
-               let qrCode = NSImage(contentsOf: qrURL) {
-                Image(nsImage: qrCode)
-                    .resizable()
-                    .interpolation(.none)
-                    .scaledToFit()
-                    .frame(width: 180)
-                    .accessibilityLabel("QR code for the PayPal support link")
+            if !ServiceSwitchEdition.isLite {
+                Divider().padding(.vertical, 4)
+                Link("Support ServiceSwitch with PayPal", destination: supportURL)
+                if let qrURL = Bundle.main.url(forResource: "support-qrcode", withExtension: "png"),
+                   let qrCode = NSImage(contentsOf: qrURL) {
+                    Image(nsImage: qrCode)
+                        .resizable()
+                        .interpolation(.none)
+                        .scaledToFit()
+                        .frame(width: 180)
+                        .accessibilityLabel("QR code for the PayPal support link")
+                }
             }
         }
         .frame(maxWidth: .infinity)
@@ -399,12 +484,19 @@ private struct ServiceHelpView: View {
             Text("ServiceSwitch Help").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    topic("Add a service",
-                          "Choose Add Service in the menu or Settings. Pick a template or enter a command. Click the service in the menu to start or stop it.")
+                    if ServiceSwitchEdition.isLite {
+                        topic("Add a service",
+                              "Choose Add Service, select a folder, and save. Use the power button to start or stop serving the folder.")
+                    } else {
+                        topic("Add a service",
+                              "Choose Add Service in the menu or Settings. Pick a template or enter a command. Click the service in the menu to start or stop it.")
+                    }
                     topic("Start at login",
                           "Enable Start on launch for the services you want and Open ServiceSwitch at login for the app.")
-                    topic("Sign in",
-                          "Use the CLI’s sign-in command and, if available, a sign-in check. For Terminal sign-in, press Control-C in Terminal to stop the sign-in command.")
+                    if !ServiceSwitchEdition.isLite {
+                        topic("Sign in",
+                              "Use the CLI’s sign-in command and, if available, a sign-in check. For Terminal sign-in, press Control-C in Terminal to stop the sign-in command.")
+                    }
                     topic("Troubleshoot",
                           "In Settings, choose Edit, then Actions and Open Log. Check the working folder, CLI path, and whether the required port is already in use.")
                     Link("Contact High Gravity Consulting", destination: supportContactURL)
@@ -464,12 +556,16 @@ private struct LaunchAtLoginControl: View {
 private struct ServiceEditor: View {
     @State var service: Service
     @State private var keychainSecret = ""
+    @State private var folderError: String?
     @State private var testTask: Task<Void, Never>?
     @State private var testMessage: String?
     @State private var testPassed = false
+    @State private var testedDraft: Service?
     @State private var testPhase: ServiceState = .starting
     @State private var testOutput = ""
     @State private var showsTestOutput = false
+    @State private var showsServiceLog = false
+    @State private var serviceLog = ""
     @State private var confirmsLiveTest = false
     @State private var confirmsRemoval = false
     @State private var showsSetupAssistant = false
@@ -488,9 +584,11 @@ private struct ServiceEditor: View {
                     TextField("Name", text: $service.name, prompt: Text("Development tunnel"))
                     if !existing {
                         Picker("Template", selection: Binding(get: { templateID }, set: selectTemplate)) {
-                            Text("Custom Command").tag(nil as String?)
-                            Divider()
-                            ForEach(ServiceTemplate.library) { template in
+                            if !ServiceSwitchEdition.isLite {
+                                Text("Custom Command").tag(nil as String?)
+                                Divider()
+                            }
+                            ForEach(ServiceTemplate.available) { template in
                                 Text(template.name).tag(Optional(template.id))
                             }
                         }
@@ -569,16 +667,13 @@ private struct ServiceEditor: View {
                     if existing {
                         Menu("Actions") {
                             if let savedService = services.entries.first(where: { $0.id == service.id }),
-                               savedService.showsInMenuBar == false {
+                               savedService.showsInMenuBar == false, ServiceSwitchEdition.supports(savedService) {
                                 let state = services.state(savedService)
                                 Button(L10n.text(state.isActive ? "Stop" : "Start")) { services.toggle(savedService) }
                                     .disabled(state == .stopping)
                             }
-                            Button("Open Log") {
-                                let log = services.log(service)
-                                if Launcher.isOwnedRegularFile(log) { NSWorkspace.shared.open(log) }
-                            }
-                            .disabled(!Launcher.isOwnedRegularFile(services.log(service)))
+                            Button("Open Log", action: showServiceLog)
+                                .disabled(!canShowServiceLog)
                             Button("Remove Service", role: .destructive) {
                                 confirmsRemoval = true
                             }
@@ -586,6 +681,16 @@ private struct ServiceEditor: View {
                         }
                         .fixedSize()
                         .disabled(testTask != nil)
+                        .popover(isPresented: $showsServiceLog) {
+                            ScrollView {
+                                Text(verbatim: serviceLog)
+                                    .font(.system(.caption, design: .monospaced))
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(12)
+                            }
+                            .frame(width: 450, height: 220)
+                        }
                     }
                     Spacer()
                     if let testTask {
@@ -596,15 +701,17 @@ private struct ServiceEditor: View {
                     } else {
                         Menu("Test") {
                             Button("Check Configuration") { checkDraft() }
-                            Button("Run Live Test…") { confirmsLiveTest = true }
+                            Button("Run Live Test…") {
+                                if validationMessage != nil { checkDraft() }
+                                else { confirmsLiveTest = true }
+                            }
                         }
                         .fixedSize()
-                        .disabled(validationMessage != nil)
                     }
                     Button("Cancel", action: close).keyboardShortcut(.cancelAction)
                     Button(existing ? L10n.text("Save") : L10n.text("Add Service")) {
                         let updated = draft
-                        if services.saveEditor(updated, secret: keychainSecret) { saved(updated) }
+                        if services.saveEditor(updated, secret: keychainSecret, passedLiveTest: testedDraft == updated) { saved(updated) }
                     }
                     .keyboardShortcut(.defaultAction)
                     .disabled(validationMessage != nil || testTask != nil)
@@ -627,6 +734,17 @@ private struct ServiceEditor: View {
         }
         .onChange(of: draft) { _ in clearTestResult() }
         .onChange(of: keychainSecret) { _ in clearTestResult() }
+        .onAppear {
+            if existing, templateID == nil, let port = Service.staticFileServerPort(service.command) {
+                templateID = "static"
+                templateValues["static"] = ["local": String(port)]
+            } else if existing, templateID == nil, let tunnel = LiteSSHTunnel(command: service.command) {
+                templateID = "ssh-local"
+                templateValues["ssh-local"] = tunnel.fields
+            } else if !existing && ServiceSwitchEdition.isLite && templateID == nil {
+                templateID = "static"
+            }
+        }
         .onDisappear { testTask?.cancel() }
     }
 
@@ -640,13 +758,41 @@ private struct ServiceEditor: View {
         return updated
     }
 
+    private var canShowServiceLog: Bool {
+        if case .failed = services.state(service) { return true }
+        return Launcher.isOwnedRegularFile(services.log(service))
+    }
+
+    private func showServiceLog() {
+        var lines: [String] = []
+        if case .failed(let reason) = services.state(service) { lines.append(reason) }
+        let url = services.log(service)
+        if Launcher.isOwnedRegularFile(url), let file = try? FileHandle(forReadingFrom: url) {
+            defer { try? file.close() }
+            let limit = 32_768
+            if let end = try? file.seekToEnd(),
+               (try? file.seek(toOffset: end > limit ? end - UInt64(limit) : 0)) != nil,
+               let data = try? file.read(upToCount: limit), !data.isEmpty {
+                lines.append(String(decoding: data, as: UTF8.self))
+            }
+        }
+        serviceLog = lines.isEmpty ? L10n.text("No log output is available.") : lines.joined(separator: "\n\n")
+        showsServiceLog = true
+    }
+
     private func clearTestResult() {
+        testedDraft = nil
         testMessage = nil
         testOutput = ""
     }
 
     private func checkDraft() {
         clearTestResult()
+        if let validationMessage {
+            testPassed = false
+            testMessage = validationMessage
+            return
+        }
         do {
             try services.checkConfiguration(draft)
             testPassed = true
@@ -658,6 +804,10 @@ private struct ServiceEditor: View {
     }
 
     private func startTest() {
+        guard validationMessage == nil else {
+            checkDraft()
+            return
+        }
         let sample = draft
         let secret = keychainSecret
         clearTestResult()
@@ -669,8 +819,11 @@ private struct ServiceEditor: View {
                     if !testOutput.isEmpty { testOutput += "\n\n" }
                     testOutput += output
                 })
+                testedDraft = sample
                 testPassed = true
-                testMessage = L10n.text("Startup check passed. The command stayed running for 3 seconds.")
+                testMessage = Service.staticFileServerPort(sample.command) == nil
+                    ? L10n.text("Startup check passed. The command stayed running for 3 seconds.")
+                    : L10n.text("Startup check passed. The test server stopped. Save the service, then use its power button to start it.")
             } catch {
                 if Task.isCancelled { return }
                 testPassed = false
@@ -690,7 +843,15 @@ private struct ServiceEditor: View {
         if Service.requiresExplicitServingFolder(commandToSave), trimmed(service.directory).isEmpty {
             return L10n.text("Choose a working folder for the Python file server.")
         }
-        if service.usesKeychainSecret == true {
+        if LiteSSHTunnel(command: commandToSave) != nil,
+           service.sshIdentityBookmark == nil || service.sshKnownHostsBookmark == nil {
+            return L10n.text("Choose an SSH private key and a verified known hosts file.")
+        }
+        if !ServiceSwitchEdition.supports(draft) { return ServiceSwitchEdition.unavailableMessage }
+        if services.requiresWorkingFolderAuthorization(draft) {
+            return L10n.text("Authorize the working folder before saving or testing.")
+        }
+        if !ServiceSwitchEdition.isLite && service.usesKeychainSecret == true {
             if keychainSecret.isEmpty && !hadKeychainSecret { return L10n.text("Enter a credential to save in Keychain.") }
             if keychainSecret.utf8.count > 4096 || keychainSecret.utf8.contains(0) {
                 return L10n.text("Use a credential of at most 4,096 bytes with no null characters.")
@@ -708,13 +869,40 @@ private struct ServiceEditor: View {
             if let guidance = selectedTemplate?.guidance {
                 Text(guidance).font(.callout).foregroundStyle(.secondary)
             }
+            if Services.isSandboxed, Service.staticFileServerPort(commandToSave) == nil,
+               selectedTemplate?.id != "static" {
+                if ["ssh-local", "ssh-config"].contains(selectedTemplate?.id ?? "") {
+                    Text("SSH uses the macOS client. The client needs access to its config, keys, and known hosts inside App Sandbox.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("This service runs an external command. App Sandbox may block the executable, its files, or its helper tools.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Text("Working folder").font(.callout)
                 HStack {
-                    TextField("Working folder", text: $service.directory, prompt: Text(folderPrompt))
+                    TextField("Working folder", text: Binding(
+                        get: { service.directory },
+                        set: { path in
+                            if path != service.directory { service.directoryBookmark = nil }
+                            service.directory = path
+                            folderError = nil
+                        }
+                    ), prompt: Text(folderPrompt))
                         .labelsHidden()
                         .environment(\.layoutDirection, .leftToRight)
-                    Button("Browse…", action: chooseDirectory).accessibilityLabel("Browse for working folder")
+                    Button(services.requiresWorkingFolderAuthorization(draft)
+                           ? L10n.text("Authorize Folder…") : L10n.text("Browse…"), action: chooseDirectory)
+                        .accessibilityLabel("Browse for working folder")
+                }
+                if let folderError {
+                    Text(verbatim: folderError).font(.caption).foregroundStyle(.red)
+                } else if services.requiresWorkingFolderAuthorization(draft) {
+                    Text("Select this folder in the picker to grant access.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if service.directoryBookmark != nil {
+                    Text("Folder authorized").font(.caption).foregroundStyle(.secondary)
                 }
             }
             if let template = selectedTemplate {
@@ -731,9 +919,32 @@ private struct ServiceEditor: View {
                         }
                     }
                 }
+                if ServiceSwitchEdition.isLite && template.id == "ssh-local" {
+                    HStack {
+                        Button("Choose SSH Key…") { chooseSSHFile(\.sshIdentityBookmark) }
+                        if service.sshIdentityBookmark != nil { Image(systemName: "checkmark.circle").accessibilityLabel("SSH key selected") }
+                    }
+                    HStack {
+                        Button("Choose Known Hosts…") { chooseSSHFile(\.sshKnownHostsBookmark) }
+                        if service.sshKnownHostsBookmark != nil { Image(systemName: "checkmark.circle").accessibilityLabel("Known hosts selected") }
+                    }
+                    Text("Use a key that works without a passphrase prompt and a known hosts file that already contains the verified host key.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Command Preview").font(.callout)
-                    if commandToSave.isEmpty {
+                    Text(template.id == "static" || (ServiceSwitchEdition.isLite && template.id == "ssh-local")
+                         ? "Local address" : "Command Preview").font(.callout)
+                    if let port = Service.staticFileServerPort(commandToSave) {
+                        Text(verbatim: "http://127.0.0.1:\(port)/")
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    } else if let tunnel = LiteSSHTunnel(command: commandToSave) {
+                        Text(verbatim: "127.0.0.1:\(tunnel.local)")
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    } else if commandToSave.isEmpty {
                         Text("Fill in the required fields and use ports from 1 to 65535.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -751,6 +962,8 @@ private struct ServiceEditor: View {
                         service.signInMode = .browser
                     }
                 }
+            } else if ServiceSwitchEdition.isLite {
+                Text(verbatim: ServiceSwitchEdition.unavailableMessage).foregroundStyle(.secondary)
             } else {
                 field(L10n.text("Command"), L10n.text("Enter a command"), text: $service.command)
             }
@@ -759,38 +972,40 @@ private struct ServiceEditor: View {
                 set: { service.startsAtLogin = $0 }
             ))
             .toggleStyle(TrailingSwitchStyle())
-            Divider()
-            Toggle("Use a Keychain credential", isOn: Binding(
-                get: { service.usesKeychainSecret == true },
-                set: { service.usesKeychainSecret = $0 }
-            ))
-            .toggleStyle(TrailingSwitchStyle())
-            if service.usesKeychainSecret == true {
-                SecureField(hadKeychainSecret ? L10n.text("Replace credential (optional)") : L10n.text("Credential"), text: $keychainSecret)
-                Text("Service and Browser sign-in commands can read SERVICESWITCH_SECRET from their environment. For Terminal sign-in, use the tool’s own sign-in prompt.")
+            if !ServiceSwitchEdition.isLite {
+                Divider()
+                Toggle("Use a Keychain credential", isOn: Binding(
+                    get: { service.usesKeychainSecret == true },
+                    set: { service.usesKeychainSecret = $0 }
+                ))
+                .toggleStyle(TrailingSwitchStyle())
+                if service.usesKeychainSecret == true {
+                    SecureField(hadKeychainSecret ? L10n.text("Replace credential (optional)") : L10n.text("Credential"), text: $keychainSecret)
+                    Text("Service and Browser sign-in commands can read SERVICESWITCH_SECRET from their environment. For Terminal sign-in, use the tool’s own sign-in prompt.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Text("Keep passwords and tokens out of command text. Use Keychain or your CLI’s sign-in.")
                     .font(.caption).foregroundStyle(.secondary)
-            }
-            Text("Keep passwords and tokens out of command text. Use Keychain or your CLI’s sign-in.")
-                .font(.caption).foregroundStyle(.secondary)
-            Divider()
-            field(L10n.text("Sign-in command (optional)"), "my-cli login", text: $service.authCommand)
-            if !trimmed(service.authCommand).isEmpty {
-                Picker("Sign in using", selection: Binding(
-                    get: { service.signInMode ?? .terminal },
-                    set: { service.signInMode = $0 }
-                )) {
-                    Text("Terminal").tag(SignInMode.terminal)
-                    Text("Browser").tag(SignInMode.browser)
+                Divider()
+                field(L10n.text("Sign-in command (optional)"), "my-cli login", text: $service.authCommand)
+                if !trimmed(service.authCommand).isEmpty {
+                    Picker("Sign in using", selection: Binding(
+                        get: { service.signInMode ?? .terminal },
+                        set: { service.signInMode = $0 }
+                    )) {
+                        Text("Terminal").tag(SignInMode.terminal)
+                        Text("Browser").tag(SignInMode.browser)
+                    }
+                    if service.signInMode != .browser {
+                        Text("Stopping the service stops waiting for Terminal sign-in. To stop the sign-in command itself, press Control-C in Terminal.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if service.signInMode == .browser {
+                        Text("Use the CLI’s login command that opens a browser and waits for sign-in to finish. It can use Safari if Safari is your default browser or the CLI selects it.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    field(L10n.text("Sign-in check (optional)"), "my-cli auth status", text: $service.authCheck)
                 }
-                if service.signInMode != .browser {
-                    Text("Stopping the service stops waiting for Terminal sign-in. To stop the sign-in command itself, press Control-C in Terminal.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                if service.signInMode == .browser {
-                    Text("Use the CLI’s login command that opens a browser and waits for sign-in to finish. It can use Safari if Safari is your default browser or the CLI selects it.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                field(L10n.text("Sign-in check (optional)"), "my-cli auth status", text: $service.authCheck)
             }
         }
     }
@@ -829,6 +1044,26 @@ private struct ServiceEditor: View {
         configuration.showsInMenuBar = service.showsInMenuBar
         configuration.startsAtLogin = service.startsAtLogin
         service = configuration
+        folderError = nil
+    }
+
+    private func chooseSSHFile(_ field: WritableKeyPath<Service, Data?>) {
+        guard let window = NSApp.keyWindow else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.showsHiddenFiles = true
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                service[keyPath: field] = try url.bookmarkData(options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
+                                                              includingResourceValuesForKeys: nil, relativeTo: nil)
+                folderError = nil
+            } catch {
+                folderError = L10n.text("SSH file access couldn't be saved. Choose the file again.")
+            }
+        }
     }
 
     private func chooseDirectory() {
@@ -840,8 +1075,12 @@ private struct ServiceEditor: View {
         panel.directoryURL = URL(fileURLWithPath: service.workingDirectory, isDirectory: true)
         guard let window = NSApp.keyWindow else { return }
         panel.beginSheetModal(for: window) { response in
-            if response == .OK, let folder = panel.url {
-                service.directory = folder.path
+            guard response == .OK, let folder = panel.url else { return }
+            do {
+                try service.authorizeWorkingFolder(folder)
+                folderError = nil
+            } catch {
+                folderError = L10n.text("Folder access couldn't be saved. Choose the folder again.")
             }
         }
     }
@@ -862,6 +1101,8 @@ private struct ServiceEditor: View {
 
 struct ServicePowerGlyph: View {
     let state: ServiceState
+    @Environment(\.colorSchemeContrast) private var contrast
+    var menuHighContrast = false
 
     @MainActor
     static func menuImage(state: ServiceState, dark: Bool, rightToLeft: Bool) -> NSImage? {
@@ -878,17 +1119,18 @@ struct ServicePowerGlyph: View {
         let tint = Color(nsColor: state.control.tint)
         let running = state == .running
         let transitioning = state.isActive && !running
+        let highContrast = menuHighContrast || contrast == .increased
         let fill = running ? Color(red: 0.09, green: 0.46, blue: 0.28) : Color.clear
 
         return Image(systemName: "power")
             .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(running ? Color.white : tint)
+            .foregroundStyle(running ? Color.white : highContrast ? Color.primary : tint)
             .frame(width: 32, height: 26)
             .background(fill, in: shape)
             .overlay {
                 if !running {
-                    shape.strokeBorder(state == .off ? Color.secondary.opacity(0.55) : tint,
-                                       style: StrokeStyle(lineWidth: 1, dash: transitioning ? [3, 2] : []))
+                    shape.strokeBorder(highContrast ? Color.primary : state == .off ? Color.secondary.opacity(0.55) : tint,
+                                       style: StrokeStyle(lineWidth: highContrast ? 2 : 1, dash: transitioning ? [3, 2] : []))
                 }
             }
             .overlay(alignment: .topTrailing) {

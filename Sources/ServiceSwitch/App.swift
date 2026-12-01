@@ -59,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             notifications.prepare()
         }
         services.startConfiguredServices()
+        services.resumeCloudSync()
     }
 
     private func updateStatusIcon(_ icon: MenuBarIcon, health: MenuBarHealth?) {
@@ -66,21 +67,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let glyph = (icon == .standard ? NSImage(named: "MenuBarIcon") : nil)
             ?? NSImage(systemSymbolName: icon.systemSymbol, accessibilityDescription: nil)?
                 .withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
-        let color: NSColor?
+        let indicator: (color: NSColor, symbol: String)?
         switch health {
-        case nil, .idle: color = nil
-        case .healthy: color = NSColor(srgbRed: 0.39, green: 0.88, blue: 0.59, alpha: 1)
-        case .attention: color = NSColor(srgbRed: 1, green: 0.82, blue: 0.37, alpha: 1)
-        case .failed: color = NSColor(srgbRed: 1, green: 0.46, blue: 0.44, alpha: 1)
+        case nil, .idle: indicator = nil
+        case .healthy: indicator = (NSColor(srgbRed: 0.39, green: 0.88, blue: 0.59, alpha: 1), "checkmark")
+        case .attention: indicator = (NSColor(srgbRed: 1, green: 0.82, blue: 0.37, alpha: 1), "exclamationmark")
+        case .failed: indicator = (NSColor(srgbRed: 1, green: 0.46, blue: 0.44, alpha: 1), "xmark")
         }
-        if let glyph, let color {
-            button.image = NSImage(size: NSSize(width: 24, height: 20), flipped: false) { bounds in
-                color.setFill()
+        if let glyph, let indicator {
+            let badge = NSImage(systemSymbolName: indicator.symbol, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 8, weight: .bold)
+                    .applying(.init(paletteColors: [.black])))
+            button.image = NSImage(size: NSSize(width: 30, height: 20), flipped: false) { bounds in
+                indicator.color.setFill()
                 NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 5, yRadius: 5).fill()
-                let scale = min(18 / glyph.size.width, 18 / glyph.size.height)
+                let scale = min(17 / glyph.size.width, 17 / glyph.size.height)
                 let size = NSSize(width: glyph.size.width * scale, height: glyph.size.height * scale)
-                glyph.draw(in: NSRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
+                glyph.draw(in: NSRect(x: 10 - size.width / 2, y: bounds.midY - size.height / 2,
                                       width: size.width, height: size.height))
+                if let badge {
+                    badge.draw(at: NSPoint(x: 23 - badge.size.width / 2, y: bounds.midY - badge.size.height / 2),
+                               from: .zero, operation: .sourceOver, fraction: 1)
+                }
                 return true
             }
         } else {
@@ -99,7 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
-        let visibleServices = services.entries.filter { $0.showsInMenuBar != false }
+        let visibleServices = services.entries.filter { $0.showsInMenuBar != false && ServiceSwitchEdition.supports($0) }
         if visibleServices.isEmpty {
             let empty = NSMenuItem(title: L10n.text("No Services"), action: nil, keyEquivalent: "")
             empty.isEnabled = false
@@ -122,7 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let actions = [
             (L10n.text("Add Service…"), "plus", "n", #selector(addService)),
             (L10n.text("Settings…"), "gearshape", ",", #selector(openSettings)),
-            (L10n.text("Quit ServiceSwitch"), "power", "q", #selector(quit))
+            (ServiceSwitchEdition.isLite ? L10n.text("Quit ServiceSwitch Lite") : L10n.text("Quit ServiceSwitch"), "power", "q", #selector(quit))
         ]
         let buttons = actions.map { title, symbol, key, action in
             let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage(),
