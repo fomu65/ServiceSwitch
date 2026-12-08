@@ -3,6 +3,41 @@ import CloudKit
 import Foundation
 import Security
 
+enum ServiceShortcutBase: String, CaseIterable {
+    case controlShift, commandOptionControl, commandOptionShift, commandControlShift, commandOption, commandControl
+
+    static let keys = "1234567890abcdefghijklmnopqrstuvwxyz".map(String.init)
+
+    var title: String {
+        switch self {
+        case .controlShift: L10n.text("Control + Shift")
+        case .commandOptionControl: L10n.text("Control + Option + Command")
+        case .commandOptionShift: L10n.text("Option + Shift + Command")
+        case .commandControlShift: L10n.text("Control + Shift + Command")
+        case .commandOption: L10n.text("Option + Command")
+        case .commandControl: L10n.text("Control + Command")
+        }
+    }
+
+    static func assignments(for services: [Service]) -> [String: UUID] {
+        let supported = services.filter(ServiceSwitchEdition.supports)
+        let eligible = supported.filter { !$0.isOnDemand } + supported.filter(\.isOnDemand)
+        var assigned: [String: UUID] = [:]
+        var automatic: [Service] = []
+        for service in eligible {
+            if let key = service.shortcutKey, keys.contains(key), assigned[key] == nil {
+                assigned[key] = service.id
+            } else {
+                automatic.append(service)
+            }
+        }
+        for (service, key) in zip(automatic, keys.filter({ assigned[$0] == nil })) {
+            assigned[key] = service.id
+        }
+        return assigned
+    }
+}
+
 enum ServiceSwitchEdition {
     #if SERVICESWITCH_LITE
     static let isLite = true
@@ -13,7 +48,7 @@ enum ServiceSwitchEdition {
     #endif
 
     static func supports(_ service: Service) -> Bool {
-        !isLite || Service.staticFileServerPort(service.command) != nil || LiteSSHTunnel(command: service.command) != nil
+        !isLite || (!service.isOnDemand && (Service.staticFileServerPort(service.command) != nil || LiteSSHTunnel(command: service.command) != nil))
     }
 
     static var unavailableMessage: String {
@@ -67,17 +102,19 @@ struct PortableService: Codable, Equatable {
     let name: String
     let command: String
     let showsInMenuBar: Bool?
+    let runsOnDemand: Bool?
 
     init(_ service: Service) {
         id = service.id
         name = service.name
         command = service.command
         showsInMenuBar = service.showsInMenuBar
+        runsOnDemand = service.runsOnDemand
     }
 
     func applied(to existing: Service?) -> Service {
         var service = existing ?? Service(id: id, startsAtLogin: false)
-        if service.command != command {
+        if service.command != command || service.isOnDemand != (runsOnDemand == true) {
             service.startsAtLogin = false
             service.usesKeychainSecret = false
             service.authCommand = ""
@@ -89,6 +126,7 @@ struct PortableService: Codable, Equatable {
         service.name = name
         service.command = command
         service.showsInMenuBar = showsInMenuBar
+        service.runsOnDemand = runsOnDemand
         return service
     }
 }
@@ -204,6 +242,10 @@ struct Service: Identifiable, Codable, Equatable {
     var signInMode: SignInMode?
     var startsAtLogin: Bool?
     var showsInMenuBar: Bool?
+    var shortcutKey: String?
+    var runsOnDemand: Bool?
+
+    var isOnDemand: Bool { runsOnDemand == true }
     var usesKeychainSecret: Bool?
 
     @MainActor
@@ -285,7 +327,7 @@ enum MenuBarHealth: Equatable {
     case idle, healthy, attention, failed
 
     init(entries: [Service], states: [UUID: ServiceState]) {
-        let expected = entries.compactMap { states[$0.id] }.filter { $0 != .off && $0 != .stopping }
+        let expected = entries.filter { !$0.isOnDemand }.compactMap { states[$0.id] }.filter { $0 != .off && $0 != .stopping }
         let running = expected.filter { $0 == .running }.count
         if expected.isEmpty {
             self = .idle
@@ -308,7 +350,28 @@ enum MenuBarHealth: Equatable {
     }
 }
 
+struct CommandResult: Codable, Equatable {
+    enum Outcome: String, Codable {
+        case succeeded, failed, cancelled
+
+        var label: String {
+            switch self {
+            case .succeeded: L10n.text("Succeeded")
+            case .failed: L10n.text("Failed")
+            case .cancelled: L10n.text("Cancelled")
+            }
+        }
+    }
+
+    var started: Date = Date()
+    var finished: Date?
+    var outcome: Outcome?
+    var detail: String?
+    var output = ""
+}
+
 enum ServiceIncident: Equatable {
+    case commandCompleted(CommandResult.Outcome)
     case startupFailure(String)
     case unexpectedExit(String)
 }
@@ -318,6 +381,14 @@ final class Services: ObservableObject {
     @Published private(set) var entries: [Service] = []
     @Published private(set) var states: [UUID: ServiceState] = [:]
     @Published var storageError: String?
+    @Published private(set) var commandResults: [UUID: CommandResult] = [:]
+    @Published var serviceShortcutsEnabled: Bool {
+        didSet { preferences.set(serviceShortcutsEnabled, forKey: "serviceShortcutsEnabled") }
+    }
+    @Published var serviceShortcutBase: ServiceShortcutBase {
+        didSet { preferences.set(serviceShortcutBase.rawValue, forKey: "serviceShortcutBase") }
+    }
+    @Published var unavailableShortcutKeys: [String] = []
     @Published var showsMenuBarStatus: Bool {
         didSet { preferences.set(showsMenuBarStatus, forKey: Self.menuBarStatusKey) }
     }
@@ -361,6 +432,9 @@ final class Services: ObservableObject {
          reportIncident: @escaping (Service, ServiceIncident) -> Void = { _, _ in }) {
         self.folder = folder
         self.preferences = preferences
+        serviceShortcutsEnabled = preferences.bool(forKey: "serviceShortcutsEnabled")
+        serviceShortcutBase = preferences.string(forKey: "serviceShortcutBase")
+            .flatMap(ServiceShortcutBase.init(rawValue:)) ?? .controlShift
         showsMenuBarStatus = preferences.object(forKey: Self.menuBarStatusKey) as? Bool ?? true
         menuBarIcon = MenuBarIcon(storedValue: preferences.string(forKey: Self.menuBarIconKey))
         self.reportIncident = reportIncident
@@ -377,6 +451,17 @@ final class Services: ObservableObject {
             if FileManager.default.fileExists(atPath: file.path) {
                 guard Launcher.isOwnedRegularFile(file) else { throw CocoaError(.fileReadNoPermission) }
                 entries = try JSONDecoder().decode([Service].self, from: Data(contentsOf: file))
+                for service in entries where service.isOnDemand && ServiceSwitchEdition.supports(service) {
+                    let url = commandResultURL(service.id)
+                    guard Launcher.isOwnedRegularFile(url),
+                          let handle = try? FileHandle(forReadingFrom: url) else { continue }
+                    defer { try? handle.close() }
+                    if let data = try? handle.read(upToCount: 128 * 1024),
+                       let result = try? JSONDecoder().decode(CommandResult.self, from: data),
+                       result.outcome != nil {
+                        commandResults[service.id] = result
+                    }
+                }
             }
         } catch {
             loadFailed = true
@@ -605,6 +690,10 @@ final class Services: ObservableObject {
         return persist(updated)
     }
 
+    func shortcutKeyIsReserved(_ key: String, excluding id: UUID) -> Bool {
+        entries.contains { $0.id != id && $0.shortcutKey == key && ServiceSwitchEdition.supports($0) }
+    }
+
     func saveEditor(_ service: Service, secret: String, passedLiveTest: Bool = false) -> Bool {
         guard !loadFailed else { return false }
         guard ServiceSwitchEdition.supports(service) else {
@@ -612,6 +701,11 @@ final class Services: ObservableObject {
             return false
         }
         let previousService = entries.first { $0.id == service.id }
+        if let key = service.shortcutKey, key != previousService?.shortcutKey,
+           shortcutKeyIsReserved(key, excluding: service.id) {
+            storageError = L10n.text("That shortcut key is already assigned to another service.")
+            return false
+        }
         let hadCredential = previousService?.usesKeychainSecret == true
         do {
             let replacesCredential = !ServiceSwitchEdition.isLite && service.usesKeychainSecret == true && !secret.isEmpty
@@ -650,6 +744,9 @@ final class Services: ObservableObject {
             do { try ServiceKeychain.remove(service.id) }
             catch { storageError = error.localizedDescription }
         }
+        commandResults[service.id] = nil
+        let resultURL = commandResultURL(service.id)
+        if Launcher.isOwnedRegularFile(resultURL) { try? FileManager.default.removeItem(at: resultURL) }
         let url = log(service)
         if Launcher.isOwnedRegularFile(url) { try? FileManager.default.removeItem(at: url) }
         return true
@@ -686,7 +783,72 @@ final class Services: ObservableObject {
 
     func log(_ service: Service) -> URL { folder.appending(path: "\(service.id).log") }
 
+    var lastVisibleCommand: Service? {
+        entries.filter {
+            $0.isOnDemand && $0.showsInMenuBar != false && commandResults[$0.id]?.finished != nil
+        }.max { (commandResults[$0.id]?.finished ?? .distantPast) < (commandResults[$1.id]?.finished ?? .distantPast) }
+    }
+
+    func commandIsRunning(_ service: Service) -> Bool {
+        service.isOnDemand && jobs[service.id] != nil
+    }
+
+    func runCommand(_ service: Service) {
+        guard service.isOnDemand, ServiceSwitchEdition.supports(service), !loadFailed,
+              entries.contains(service), jobs[service.id] == nil else { return }
+        commandResults[service.id] = CommandResult()
+        states[service.id] = .starting
+        jobs[service.id] = Task { await finishCommand(service) }
+    }
+
+    func cancelCommand(_ service: Service) {
+        if commandIsRunning(service) { requestStop(service.id) }
+    }
+
+    private func commandResultURL(_ id: UUID) -> URL {
+        folder.appending(path: "\(id).command-result.json")
+    }
+
+    private func finishCommand(_ service: Service) async {
+        let id = service.id
+        var outcome: CommandResult.Outcome
+        var detail: String?
+        do {
+            let (resolved, scope) = try resolveWorkingFolder(for: service)
+            defer { scope?.stopAccessingSecurityScopedResource() }
+            let secret = service.usesKeychainSecret == true ? try ServiceKeychain.get(id) : nil
+            try await prepare(resolved, secret: secret, output: { text in
+                self.commandResults[id]?.output = text
+            })
+            let status = try await execute(resolved.command, service: resolved, secret: secret,
+                                           showRunning: true, sampleDuration: nil, streamsOutput: true) { text in
+                self.commandResults[id]?.output = text
+            } ?? 0
+            try Task.checkCancellation()
+            outcome = status == 0 ? .succeeded : .failed
+            if status != 0 { detail = exitMessage(status) }
+        } catch {
+            outcome = Task.isCancelled || error is CancellationError ? .cancelled : .failed
+            if outcome == .failed { detail = error.localizedDescription }
+        }
+        var result = commandResults[id] ?? CommandResult()
+        result.finished = Date()
+        result.outcome = outcome
+        result.detail = detail
+        jobs[id] = nil
+        stopDeadlines[id] = nil
+        states[id] = nil
+        commandResults[id] = result
+        do {
+            try JSONEncoder().encode(result).write(to: commandResultURL(id), options: .atomic)
+        } catch {
+            storageError = error.localizedDescription
+        }
+        if outcome != .cancelled { reportIncident(service, .commandCompleted(outcome)) }
+    }
+
     func toggle(_ service: Service) {
+        guard !service.isOnDemand else { runCommand(service); return }
         if jobs[service.id] != nil {
             requestStop(service.id)
         } else {
@@ -736,7 +898,7 @@ final class Services: ObservableObject {
     }
 
     func startConfiguredServices() {
-        for service in entries where service.startsAtLogin == true && jobs[service.id] == nil
+        for service in entries where !service.isOnDemand && service.startsAtLogin == true && jobs[service.id] == nil
             && ServiceSwitchEdition.supports(service) {
             start(service, automatic: true)
         }
@@ -811,14 +973,14 @@ final class Services: ObservableObject {
         }
         phase(sample.authCommand.isEmpty ? .starting : .checking)
         try await prepare(sample, secret: secret, testPhase: phase, output: output)
-        if let port = Service.staticFileServerPort(sample.command) {
+        if !sample.isOnDemand, let port = Service.staticFileServerPort(sample.command) {
             try await runStaticServer(sample, port: port, sample: true, ready: { phase(.running) })
             return
         }
         phase(.running)
-        let status = try await execute(sample.command, service: sample, secret: secret, sampleDuration: .seconds(3), output: output)
+        let status = try await execute(sample.command, service: sample, secret: secret, sampleDuration: sample.isOnDemand ? nil : .seconds(3), output: output)
         try Task.checkCancellation()
-        if let status { throw SignInError(message: exitMessage(status)) }
+        if let status, !sample.isOnDemand || status != 0 { throw SignInError(message: exitMessage(status)) }
     }
 
     private func runStaticServer(_ service: Service, port: UInt16, sample: Bool = false,
@@ -943,11 +1105,11 @@ final class Services: ObservableObject {
     }
 
     private func execute(_ command: String, service: Service, secret: String?,
-                         showRunning: Bool = false, sampleDuration: Duration?,
+                         showRunning: Bool = false, sampleDuration: Duration?, streamsOutput: Bool = false,
                          output: ((String) -> Void)? = nil) async throws -> Int32? {
         try Task.checkCancellation()
         let id = service.id
-        let capture = output.map { _ in Launcher.OutputCapture() }
+        let capture = output.map { _ in Launcher.OutputCapture(limit: streamsOutput ? 16_384 : 12_288) }
         defer {
             if let staged = sshStaging.removeValue(forKey: id) {
                 try? FileManager.default.removeItem(at: staged)
@@ -981,7 +1143,15 @@ final class Services: ObservableObject {
         var info = siginfo_t()
         let sampleDeadline = sampleDuration.map { ContinuousClock.now.advanced(by: $0) }
         var observedSample = false
+        var lastOutput = ""
         while true {
+            if streamsOutput, let capture, let output {
+                let text = capture.text
+                if text != lastOutput {
+                    lastOutput = text
+                    output(text)
+                }
+            }
             if let deadline = stopDeadlines[id], Date() >= deadline {
                 kill(-pid, SIGKILL)
             }

@@ -24,6 +24,18 @@ The templates use SSH key or agent authentication and fail immediately when SSH 
 
 Click the **gear** at the bottom of the menu to see all saved services and startup preferences. **Add Service** includes SSH, Kubernetes, Docker Compose, development servers, AWS SSM, and Cloud SQL templates with configuration fields and a command preview. Choose **Custom Command** to enter any foreground command directly. Reorder services with their drag handles or context menus. Use **Start on launch** in each service’s editor to choose whether it starts when ServiceSwitch opens. Enable **Open ServiceSwitch at login** to run them automatically after signing in to macOS.
 
+## Run-on-demand commands
+
+In the direct-download edition, use **Settings → Run-on-demand Commands → Add Command** for a CLI that exits on its own. Set its name, command and working folder. For example, use `snow connection test -c topgolf` with your configured Snowflake CLI connection. If the CLI opens a browser for sign-in, finish signing in there while the command runs.
+
+Run a command from Settings, the menu bar, or its assigned keyboard shortcut. Press the shortcut again while it runs to view its output. Use **Cancel** in the result window to stop the managed process group. When the command ends, click its completion notification, **Last Result…** in the menu bar, or **View Result** in Settings. The most recent result for each command is saved locally. The window shows the last 50 lines by default and can show the rest of the captured output, up to 16 KiB. Notification banners contain the command name and outcome.
+
+## Global keyboard shortcuts
+
+Turn on **Enable service shortcuts** under **Settings → Keyboard Shortcuts**. The default base is **Control–Shift**. Pick a different base if a combination is unavailable. Hold the base and press the service’s key to toggle it while ServiceSwitch is running, even in another app.
+
+Set an explicit **Shortcut key** in a service’s editor, or leave it on **Automatic**. Explicit keys are reserved first. Automatic assignments follow the service list from **1–9, 0, A–Z**, skipping reserved keys. Hidden services can still have shortcuts. Shortcut settings and key overrides are local to each Mac.
+
 ## Shortcuts
 
 Search for ServiceSwitch in the Shortcuts action library. **Start Service**, **Stop Service**, **Restart Service**, and **Get Service Status** select a saved service and return a status you can branch on. Hidden services are available, and a saved selection follows the service after a rename.
@@ -90,3 +102,21 @@ For the Mac App Store, select the **ServiceSwitch Lite** scheme and choose **Pro
 
 
 Run `./scripts/build-release.sh` with `SERVICESWITCH_DEVELOPER_ID` set to a Developer ID Application identity and `SERVICESWITCH_NOTARY_PROFILE` set to an existing notarytool Keychain profile. The script signs with the hardened runtime, submits for notarization, staples and verifies the result, and produces `dist/ServiceSwitch.zip`.
+
+
+### Publish a direct-download update
+
+The direct-download app uses Sparkle. **Settings → Software Update** lets users check manually or opt in to automatic installation. The Mac App Store manages updates for Lite.
+
+The first Sparkle-enabled version must be downloaded and installed manually. For every later release, advance the direct edition’s build number in Xcode and run the Developer ID build and notarization process above. Sparkle compares build numbers to determine which release is newer.
+
+Keep a release folder containing the ZIPs you intend to offer. Give each ZIP a versioned filename, such as `ServiceSwitch-1.1.zip`, so earlier appcast entries remain valid. From the project folder, run Sparkle’s appcast generator against that folder after adding the notarized ZIP:
+
+```sh
+.build/xcode/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_appcast \
+  --account ServiceSwitch \
+  --download-url-prefix 'https://highgravityconsulting.com/ServiceSwitch/updates/' \
+  --maximum-deltas 0 /path/to/release-folder
+```
+
+The `ServiceSwitch` Sparkle signing key is stored in the release Mac's Keychain. The generator signs the ZIPs using that key. Publish the ZIPs first, then publish the generated `appcast.xml` at `https://highgravityconsulting.com/ServiceSwitch/updates/appcast.xml`. The feed URL and public key are configured in `scripts/Info-Direct.plist`. Retain a secure backup of the signing key for future releases.

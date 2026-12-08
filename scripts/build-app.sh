@@ -19,6 +19,19 @@ staging=$(mktemp -d "$PWD/dist/.serviceswitch-build.XXXXXX")
 trap 'rm -rf "$staging"' EXIT
 staged_app="$staging/ServiceSwitch.app"
 ditto "$derived_data/Build/Products/Release/ServiceSwitch.app" "$staged_app"
+signing_identity=${SERVICESWITCH_DEVELOPER_ID:--}
+set --
+if [ "$signing_identity" != "-" ]; then
+    set -- --options runtime --timestamp
+fi
+
+# Xcode's unsigned build leaves Sparkle's vendored signature in place. Match
+# the host's signing team for hardened runtime library validation.
+sparkle="$staged_app/Contents/Frameworks/Sparkle.framework/Versions/Current"
+for component in "$sparkle"/Autoupdate "$sparkle"/Updater.app "$sparkle"/XPCServices/*.xpc "$sparkle"; do
+    codesign --force --sign "$signing_identity" "$@" --preserve-metadata=identifier,entitlements "$component"
+done
+
 if [ -n "${SERVICESWITCH_DEVELOPER_ID:-}" ]; then
     set --
     if [ -n "$cloud_profile" ]; then
@@ -55,7 +68,7 @@ PYTHON
 else
     codesign --force --sign - "$staged_app"
 fi
-codesign --verify --strict "$staged_app"
+codesign --verify --deep --strict "$staged_app"
 rm -rf "$app"
 mv "$staged_app" "$app"
 printf '%s\n' "$app"

@@ -1,5 +1,21 @@
 import AppKit
+import Carbon
 import Combine
+
+#if SERVICESWITCH_SPARKLE
+import Sparkle
+
+@MainActor
+enum ServiceSwitchUpdates {
+    static let controller: SPUStandardUpdaterController? = {
+        guard let feed = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String,
+              URL(string: feed)?.scheme == "https",
+              let key = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String,
+              Data(base64Encoded: key)?.count == 32 else { return nil }
+        return SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+    }()
+}
+#endif
 
 @main
 @MainActor
@@ -11,6 +27,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private var statusObservation: AnyCancellable?
     private var serviceStateObservation: AnyCancellable?
+    private var hotKeyObservation: AnyCancellable?
+    private lazy var serviceHotKeys = ServiceHotKeys { [weak self] id in
+        guard let self, services.serviceShortcutsEnabled else { return }
+        activateService(id)
+    }
 
     static func main() {
         let app = NSApplication.shared
@@ -54,12 +75,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         serviceStateObservation = services.$states.sink { [weak self] states in
             self?.refreshServiceRows(states)
         }
+        hotKeyObservation = services.$entries
+            .combineLatest(services.$serviceShortcutsEnabled, services.$serviceShortcutBase)
+            .sink { [weak self] _, _, _ in
+                Task { @MainActor in self?.refreshHotKeys() }
+            }
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(keyboardLayoutChanged),
+            name: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil
+        )
+        notifications.openCommandResult = { [weak self] id in
+            guard let self else { return }
+            settings.showResult(id, services: services)
+        }
         notifications.install()
         if services.entries.contains(where: { $0.startsAtLogin == true }) {
             notifications.prepare()
         }
         services.startConfiguredServices()
         services.resumeCloudSync()
+        #if SERVICESWITCH_SPARKLE
+        _ = ServiceSwitchUpdates.controller
+        #endif
     }
 
     private func updateStatusIcon(_ icon: MenuBarIcon, health: MenuBarHealth?) {
@@ -101,6 +138,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        hotKeyObservation?.cancel()
+        serviceHotKeys.stop()
+        DistributedNotificationCenter.default().removeObserver(self)
         services.terminate()
     }
 
@@ -108,12 +148,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.removeAllItems()
 
         let visibleServices = services.entries.filter { $0.showsInMenuBar != false && ServiceSwitchEdition.supports($0) }
+        let persistent = visibleServices.filter { !$0.isOnDemand }
+        let commands = visibleServices.filter(\.isOnDemand)
         if visibleServices.isEmpty {
             let empty = NSMenuItem(title: L10n.text("No Services"), action: nil, keyEquivalent: "")
             empty.isEnabled = false
             menu.addItem(empty)
         } else {
-            for service in visibleServices {
+            if !persistent.isEmpty && !commands.isEmpty { addMenuHeading("Persistent Services") }
+            for service in persistent {
                 let toggle = makeItem(service.name, action: #selector(toggleService(_:)))
                 toggle.representedObject = service.id
                 toggle.view = MenuServiceRow(name: service.name, direction: menu.userInterfaceLayoutDirection) { [weak self, weak toggle] in
@@ -123,6 +166,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
                 updateServiceRow(toggle, name: service.name, state: services.state(service))
                 menu.addItem(toggle)
+            }
+        }
+
+        if !commands.isEmpty {
+            if !persistent.isEmpty { menu.addItem(.separator()) }
+            addMenuHeading("Run-on-demand Commands")
+            for command in commands {
+                let running = services.commandIsRunning(command)
+                let title = L10n.format(running ? "%@ — Running… (View Output)" : "Run %@", L10n.isolate(command.name))
+                let item = makeItem(title, action: #selector(toggleService(_:)))
+                item.representedObject = command.id
+                item.image = NSImage(systemSymbolName: running ? "text.alignleft" : "play.fill", accessibilityDescription: nil)
+                menu.addItem(item)
+            }
+            if let latest = services.lastVisibleCommand {
+                let item = makeItem(L10n.text("Last Result…"), action: #selector(openCommandResult(_:)))
+                item.representedObject = latest.id
+                menu.addItem(item)
             }
         }
 
@@ -156,8 +217,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(item)
     }
 
+    private func addMenuHeading(_ title: String) {
+        let item = NSMenuItem(title: L10n.text(title), action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        menu.addItem(item)
+    }
+
+    @objc private func openCommandResult(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? UUID { settings.showResult(id, services: services) }
+    }
+
     private func refreshServiceRows(_ states: [UUID: ServiceState]) {
-        for item in menu.items where item.action == #selector(toggleService(_:)) {
+        for item in menu.items where item.view != nil && item.action == #selector(toggleService(_:)) {
             guard let id = item.representedObject as? UUID,
                   let service = services.entries.first(where: { $0.id == id }) else { continue }
             updateServiceRow(item, name: service.name, state: states[id] ?? .off)
@@ -197,9 +268,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func toggleService(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? UUID,
-              let service = services.entries.first(where: { $0.id == id }),
-              services.state(service) != .stopping else { return }
+        guard let id = sender.representedObject as? UUID else { return }
+        activateService(id)
+    }
+
+    @objc private func keyboardLayoutChanged() { refreshHotKeys(force: true) }
+
+    private func refreshHotKeys(force: Bool = false) {
+        let assignments = services.serviceShortcutsEnabled
+            ? ServiceShortcutBase.assignments(for: services.entries) : [:]
+        let unavailable = serviceHotKeys.update(base: services.serviceShortcutBase, assignments: assignments, force: force)
+        if unavailable != services.unavailableShortcutKeys { services.unavailableShortcutKeys = unavailable }
+    }
+
+    private func activateService(_ id: UUID) {
+        guard let service = services.entries.first(where: { $0.id == id }) else { return }
+        if service.isOnDemand {
+            if services.commandIsRunning(service) { settings.showResult(id, services: services) }
+            else { services.runCommand(service) }
+            return
+        }
+        guard services.state(service) != .stopping else { return }
         if !services.state(service).isActive { notifications.prepare() }
         services.toggle(service)
     }

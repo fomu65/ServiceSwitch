@@ -1,11 +1,14 @@
 import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
+#if SERVICESWITCH_SPARKLE
+import Sparkle
+#endif
 
 private let supportContactURL = URL(string: "https://highgravityconsulting.com/#contact")!
 
 enum SettingsPage: Hashable, Identifiable {
-    case overview, about, help, add, service(UUID)
+    case overview, about, help, add, addCommand, service(UUID)
 
     var id: Self { self }
 }
@@ -19,6 +22,26 @@ private final class SettingsNavigation: ObservableObject {
 final class ServiceSettingsWindows {
     private let navigation = SettingsNavigation()
     private var window: NSWindow?
+    private var resultWindow: NSWindow?
+
+    func showResult(_ id: UUID, services: Services) {
+        guard let command = services.entries.first(where: { $0.id == id && $0.isOnDemand }),
+              services.commandResults[id] != nil else { return }
+        if resultWindow == nil {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 380),
+                                  styleMask: [.titled, .closable, .resizable],
+                                  backing: .buffered, defer: false)
+            window.title = L10n.text("Command Result")
+            window.isReleasedWhenClosed = false
+            window.center()
+            resultWindow = window
+        }
+        resultWindow?.contentViewController = NSHostingController(rootView: CommandResultView(
+            command: command, services: services
+        ).environment(\.layoutDirection, L10n.isRightToLeft ? .rightToLeft : .leftToRight))
+        NSApp.activate(ignoringOtherApps: true)
+        resultWindow?.makeKeyAndOrderFront(nil)
+    }
 
     func show(_ page: SettingsPage, services: Services) {
         if window == nil {
@@ -29,6 +52,7 @@ final class ServiceSettingsWindows {
             window.isReleasedWhenClosed = false
             window.contentViewController = NSHostingController(rootView: SettingsView(
                 navigation: navigation, services: services,
+                showResult: { [weak self] in self?.showResult($0, services: services) },
                 fitHeight: { [weak self] in self?.fitHeight($0) }
             ).environment(\.layoutDirection, L10n.isRightToLeft ? .rightToLeft : .leftToRight))
             window.center()
@@ -54,6 +78,70 @@ final class ServiceSettingsWindows {
         window.setFrame(resized, display: true)
     }
 
+}
+
+private struct CommandResultView: View {
+    let command: Service
+    @ObservedObject var services: Services
+    @State private var showsCapturedOutput = false
+
+    var body: some View {
+        if let result = services.commandResults[command.id] {
+            let lines = result.output.split(separator: "\n", omittingEmptySubsequences: false)
+            let visibleOutput = showsCapturedOutput ? result.output : lines.suffix(50).joined(separator: "\n")
+            VStack(alignment: .leading, spacing: 12) {
+                Text(command.name).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                HStack {
+                    if let outcome = result.outcome, let finished = result.finished {
+                        Label(outcome.label, systemImage: outcome == .succeeded ? "checkmark.circle" :
+                                outcome == .failed ? "exclamationmark.circle" : "xmark.circle")
+                        Text(finished.timeIntervalSince(result.started),
+                             format: .number.precision(.fractionLength(1))) + Text(" seconds")
+                    } else {
+                        ProgressView().controlSize(.small)
+                        Text(verbatim: services.state(command).label)
+                    }
+                }
+                if let detail = result.detail { Text(verbatim: detail).foregroundStyle(.secondary) }
+                ScrollView {
+                    Text(visibleOutput.isEmpty ? L10n.text("No output yet.") : visibleOutput)
+                        .font(.system(.body, design: .monospaced))
+                        .textSelection(.enabled)
+                        .environment(\.layoutDirection, .leftToRight)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                }
+                .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityLabel("Command output")
+                HStack {
+                    Button("Copy Output") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(visibleOutput, forType: .string)
+                    }
+                    .disabled(visibleOutput.isEmpty)
+                    if lines.count > 50 {
+                        Button(showsCapturedOutput ? L10n.text("Show Last 50 Lines") : L10n.text("Show Captured Output")) {
+                            showsCapturedOutput.toggle()
+                        }
+                    }
+                    Spacer()
+                    if result.outcome == nil {
+                        Button("Cancel") { services.cancelCommand(command) }
+                            .disabled(services.state(command) == .stopping)
+                    } else {
+                        Button("Run Again") {
+                            if let latest = services.entries.first(where: { $0.id == command.id }) { services.runCommand(latest) }
+                        }
+                        .disabled(!services.entries.contains { $0.id == command.id })
+                    }
+                }
+            }
+            .padding(18)
+            .frame(minWidth: 460, minHeight: 270)
+        } else {
+            Text("No command result is available.").padding()
+        }
+    }
 }
 
 private struct TrailingSwitchStyle: ToggleStyle {
@@ -96,7 +184,7 @@ private struct SettingsView: View {
     @State private var dragDestination: Int?
 
     private var displayedServices: [Service] {
-        var entries = services.entries
+        var entries = services.entries.filter { !$0.isOnDemand }
         if let draggedService, let dragDestination,
            let source = entries.firstIndex(where: { $0.id == draggedService }),
            entries.indices.contains(dragDestination) {
@@ -110,13 +198,15 @@ private struct SettingsView: View {
     @State private var confirmsImport = false
     @State private var confirmsCloudSync = false
 
+    let showResult: (UUID) -> Void
     let fitHeight: (CGFloat) -> Void
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack {
-                    Text("Services").font(.headline).accessibilityAddTraits(.isHeader)
+                    Text(ServiceSwitchEdition.isLite ? L10n.text("Services") : L10n.text("Persistent Services"))
+                        .font(.headline).accessibilityAddTraits(.isHeader)
                     Spacer()
                     Menu("Transfer") {
                         Button("Import Services…", action: chooseServicesFile)
@@ -131,7 +221,7 @@ private struct SettingsView: View {
                 }
                 GroupBox {
                     VStack(spacing: 8) {
-                        if services.entries.isEmpty {
+                        if displayedServices.isEmpty {
                             HStack {
                                 Text("No services yet")
                                     .foregroundStyle(.secondary)
@@ -160,6 +250,30 @@ private struct SettingsView: View {
                         }
                     }
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: displayedServices.map(\.id))
+                }
+
+                if !ServiceSwitchEdition.isLite {
+                    HStack {
+                        Text("Run-on-demand Commands").font(.headline).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        Button { navigation.sheet = .addCommand } label: {
+                            Label("Add Command", systemImage: "plus")
+                        }
+                    }
+                    GroupBox {
+                        VStack(spacing: 8) {
+                            let commands = services.entries.filter(\.isOnDemand)
+                            if commands.isEmpty {
+                                Text("No commands yet").foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            ForEach(commands) { command in
+                                if command.id != commands.first?.id { Divider() }
+                                commandRow(command)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
                 }
 
                 settingsGroup("Menu Bar") {
@@ -191,6 +305,42 @@ private struct SettingsView: View {
                         }
                     }
                 }
+                settingsGroup("Keyboard Shortcuts") {
+                    Toggle("Enable service shortcuts", isOn: $services.serviceShortcutsEnabled)
+                        .toggleStyle(TrailingSwitchStyle())
+                    Divider()
+                    HStack {
+                        Text("Shortcut base")
+                        Spacer()
+                        Picker("Shortcut base", selection: $services.serviceShortcutBase) {
+                            ForEach(ServiceShortcutBase.allCases, id: \.self) { base in
+                                Text(verbatim: base.title).tag(base)
+                            }
+                        }
+                        .labelsHidden()
+                        .accessibilityLabel("Shortcut base")
+                        .fixedSize()
+                    }
+                    Text("Press the shortcut base and a service’s key together. Automatic keys follow the service order, from 1 through 0, then A through Z.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if !services.unavailableShortcutKeys.isEmpty {
+                        let keys = services.unavailableShortcutKeys.map { $0.uppercased() }.joined(separator: ", ")
+                        Text("Unavailable shortcuts: \(keys). Try a different base or key.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+
+                #if SERVICESWITCH_SPARKLE
+                settingsGroup("Software Update") {
+                    if let controller = ServiceSwitchUpdates.controller {
+                        SoftwareUpdateControls(controller: controller)
+                    } else {
+                        Text("This build has no update feed configured.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                #endif
+
                 settingsGroup("Login") {
                     LaunchAtLoginControl()
                 }
@@ -246,6 +396,8 @@ private struct SettingsView: View {
                         .frame(width: 500, height: 440)
                 case .add:
                     editor(nil)
+                case .addCommand:
+                    editor(nil, onDemand: true)
                 case .service(let id):
                     if let service = services.entries.first(where: { $0.id == id }) {
                         editor(service)
@@ -329,18 +481,59 @@ private struct SettingsView: View {
         }
     }
 
+    private func commandRow(_ command: Service) -> some View {
+        let running = services.commandIsRunning(command)
+        let result = services.commandResults[command.id]
+        let state = running ? services.state(command).label : result?.outcome?.label
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(command.name)
+                if let state { Text(verbatim: state).font(.caption).foregroundStyle(.secondary) }
+                if services.serviceShortcutsEnabled,
+                   let key = ServiceShortcutBase.assignments(for: services.entries).first(where: { $0.value == command.id })?.key,
+                   !services.unavailableShortcutKeys.contains(key) {
+                    Text(verbatim: "\(services.serviceShortcutBase.title) + \(key.uppercased())")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            if result != nil {
+                Button(running ? L10n.text("View Output") : L10n.text("View Result")) { showResult(command.id) }
+            }
+            Button { navigation.sheet = .service(command.id) } label: {
+                Label("Edit", systemImage: "square.and.pencil").labelStyle(.iconOnly)
+            }
+            .accessibilityLabel("Edit \(command.name)")
+            Button { services.runCommand(command) } label: { Label("Run", systemImage: "play.fill") }
+                .disabled(running)
+                .accessibilityLabel("Run \(command.name)")
+        }
+        .contextMenu {
+            Button("Move Up") { move(command, by: -1) }
+            Button("Move Down") { move(command, by: 1) }
+        }
+        .accessibilityAction(named: Text("Move Up")) { move(command, by: -1) }
+        .accessibilityAction(named: Text("Move Down")) { move(command, by: 1) }
+    }
+
     private func serviceRow(_ service: Service) -> some View {
         let state = services.state(service)
         let indicator = state.control
         let action = indicator.action ?? state.label
+        let shortcutKey = services.serviceShortcutsEnabled
+            ? ServiceShortcutBase.assignments(for: services.entries).first { $0.value == service.id }?.key
+            : nil
         let summary = [
             !ServiceSwitchEdition.supports(service) ? L10n.text("Requires the direct-download edition") : nil,
             services.requiresWorkingFolderAuthorization(service) ? L10n.text("Working folder needs authorization") : nil,
             service.showsInMenuBar == false ? L10n.text("Hidden from menu bar") : nil,
-            service.startsAtLogin == true ? L10n.text("Start on launch") : nil
+            service.startsAtLogin == true ? L10n.text("Start on launch") : nil,
+            shortcutKey.flatMap { key in
+                services.unavailableShortcutKeys.contains(key) ? nil : "\(services.serviceShortcutBase.title) + \(key.uppercased())"
+            }
         ].compactMap { $0 }.joined(separator: " · ")
         return HStack(spacing: 12) {
-            if services.entries.count > 1 {
+            if displayedServices.count > 1 {
                 Image(systemName: "line.3.horizontal")
                     .foregroundStyle(.secondary)
                     .padding(4)
@@ -390,9 +583,9 @@ private struct SettingsView: View {
         .accessibilityAction(named: Text("Move Down")) { move(service, by: 1) }
         .contextMenu {
             Button("Move Up") { move(service, by: -1) }
-                .disabled(services.entries.first?.id == service.id)
+                .disabled(displayedServices.first?.id == service.id)
             Button("Move Down") { move(service, by: 1) }
-                .disabled(services.entries.last?.id == service.id)
+                .disabled(displayedServices.last?.id == service.id)
         }
     }
 
@@ -403,27 +596,35 @@ private struct SettingsView: View {
                 if dragStartFrames.isEmpty { dragStartFrames = rowFrames }
                 guard let start = dragStartFrames[service.id] else { return }
                 let center = start.midY + drag.translation.height
-                dragDestination = services.entries.filter { entry in
+                dragDestination = services.entries.filter { !$0.isOnDemand }.filter { entry in
                     guard entry.id != service.id, let frame = dragStartFrames[entry.id] else { return false }
                     return frame.midY < center
                 }.count
             }
             .onEnded { _ in
-                guard let target = dragDestination,
-                      let source = services.entries.firstIndex(where: { $0.id == service.id }),
-                      services.entries.indices.contains(target), source != target else { return }
-                services.move(from: IndexSet(integer: source), to: target > source ? target + 1 : target)
+                let persistent = services.entries.filter { !$0.isOnDemand }
+                guard let target = dragDestination, persistent.indices.contains(target) else { return }
+                move(service, relativeTo: persistent[target])
             }
     }
 
     private func move(_ service: Service, by direction: Int) {
-        guard let index = services.entries.firstIndex(where: { $0.id == service.id }),
-              services.entries.indices.contains(index + direction) else { return }
-        services.move(from: IndexSet(integer: index), to: direction < 0 ? index - 1 : index + 2)
+        let peers = services.entries.filter { $0.isOnDemand == service.isOnDemand }
+        guard let index = peers.firstIndex(where: { $0.id == service.id }),
+              peers.indices.contains(index + direction) else { return }
+        move(service, relativeTo: peers[index + direction])
     }
 
-    private func editor(_ service: Service?) -> some View {
-        ServiceEditor(service: service ?? Service(), existing: service != nil, services: services,
+    private func move(_ service: Service, relativeTo target: Service) {
+        guard let source = services.entries.firstIndex(where: { $0.id == service.id }),
+              let destination = services.entries.firstIndex(where: { $0.id == target.id }),
+              source != destination else { return }
+        services.move(from: IndexSet(integer: source), to: destination > source ? destination + 1 : destination)
+    }
+
+    private func editor(_ service: Service?, onDemand: Bool = false) -> some View {
+        ServiceEditor(service: service ?? Service(runsOnDemand: onDemand ? true : nil),
+                      existing: service != nil, services: services,
                       saved: { _ in dismissSheet() }, close: dismissSheet)
             .frame(width: 540, height: 470)
     }
@@ -432,6 +633,33 @@ private struct SettingsView: View {
         navigation.sheet = nil
     }
 }
+
+#if SERVICESWITCH_SPARKLE
+@MainActor
+private struct SoftwareUpdateControls: View {
+    let controller: SPUStandardUpdaterController
+    @State private var canCheck = false
+    @State private var installsAutomatically = false
+
+    var body: some View {
+        Toggle("Install updates automatically", isOn: Binding(
+            get: { installsAutomatically },
+            set: { controller.updater.automaticallyDownloadsUpdates = $0 }
+        ))
+        .toggleStyle(TrailingSwitchStyle())
+        .onReceive(controller.updater.publisher(for: \.automaticallyDownloadsUpdates)) {
+            installsAutomatically = $0
+        }
+        Divider()
+        HStack {
+            Spacer()
+            Button("Check for Updates…") { controller.checkForUpdates(nil) }
+                .disabled(!canCheck)
+        }
+        .onReceive(controller.updater.publisher(for: \.canCheckForUpdates)) { canCheck = $0 }
+    }
+}
+#endif
 
 private struct AboutSettings: View {
     let showHelp: () -> Void
@@ -456,6 +684,10 @@ private struct AboutSettings: View {
                 Link("High Gravity Consulting", destination: companyURL)
                 Button("ServiceSwitch Help", action: showHelp).buttonStyle(.link)
             }
+
+            #if SERVICESWITCH_SPARKLE
+            Link("Sparkle Update Framework", destination: URL(string: "https://sparkle-project.org/")!)
+            #endif
 
             if !ServiceSwitchEdition.isLite {
                 Divider().padding(.vertical, 4)
@@ -580,9 +812,9 @@ private struct ServiceEditor: View {
     var body: some View {
         VStack(spacing: 0) {
             Form {
-                Section(existing ? L10n.text("Service Settings") : L10n.text("Add Service")) {
+                Section(L10n.text(service.isOnDemand ? (existing ? "Command Settings" : "Add Command") : (existing ? "Service Settings" : "Add Service"))) {
                     TextField("Name", text: $service.name, prompt: Text("Development tunnel"))
-                    if !existing {
+                    if !existing && !service.isOnDemand {
                         Picker("Template", selection: Binding(get: { templateID }, set: selectTemplate)) {
                             if !ServiceSwitchEdition.isLite {
                                 Text("Custom Command").tag(nil as String?)
@@ -612,16 +844,26 @@ private struct ServiceEditor: View {
                 }
                 .disabled(testTask != nil)
                 Section("Availability") {
+                    Picker("Shortcut key", selection: $service.shortcutKey) {
+                        Text("Automatic").tag(nil as String?)
+                        ForEach(ServiceShortcutBase.keys, id: \.self) { key in
+                            Text(verbatim: key.uppercased())
+                                .tag(Optional(key))
+                                .disabled(key != service.shortcutKey && services.shortcutKeyIsReserved(key, excluding: service.id))
+                        }
+                    }
                     Toggle("Show in menu bar", isOn: Binding(
                         get: { service.showsInMenuBar != false },
                         set: { service.showsInMenuBar = $0 }
                     ))
                     .toggleStyle(TrailingSwitchStyle())
-                    Toggle("Start on launch", isOn: Binding(
-                        get: { service.startsAtLogin == true },
-                        set: { service.startsAtLogin = $0 }
-                    ))
-                    .toggleStyle(TrailingSwitchStyle())
+                    if !service.isOnDemand {
+                        Toggle("Start on launch", isOn: Binding(
+                            get: { service.startsAtLogin == true },
+                            set: { service.startsAtLogin = $0 }
+                        ))
+                        .toggleStyle(TrailingSwitchStyle())
+                    }
                 }
                 .disabled(testTask != nil)
                 if existing && services.state(service).isActive {
@@ -709,7 +951,7 @@ private struct ServiceEditor: View {
                         .fixedSize()
                     }
                     Button("Cancel", action: close).keyboardShortcut(.cancelAction)
-                    Button(existing ? L10n.text("Save") : L10n.text("Add Service")) {
+                    Button(existing ? L10n.text("Save") : L10n.text(service.isOnDemand ? "Add Command" : "Add Service")) {
                         let updated = draft
                         if services.saveEditor(updated, secret: keychainSecret, passedLiveTest: testedDraft == updated) { saved(updated) }
                     }
@@ -750,6 +992,7 @@ private struct ServiceEditor: View {
 
     private var draft: Service {
         var updated = service
+        if updated.isOnDemand { updated.startsAtLogin = false }
         updated.name = trimmed(updated.name)
         updated.command = commandToSave
         updated.directory = trimmed(updated.directory)
@@ -821,9 +1064,13 @@ private struct ServiceEditor: View {
                 })
                 testedDraft = sample
                 testPassed = true
-                testMessage = Service.staticFileServerPort(sample.command) == nil
-                    ? L10n.text("Startup check passed. The command stayed running for 3 seconds.")
-                    : L10n.text("Startup check passed. The test server stopped. Save the service, then use its power button to start it.")
+                if sample.isOnDemand {
+                    testMessage = L10n.text("Test passed. The command completed successfully.")
+                } else if Service.staticFileServerPort(sample.command) == nil {
+                    testMessage = L10n.text("Startup check passed. The command stayed running for 3 seconds.")
+                } else {
+                    testMessage = L10n.text("Startup check passed. The test server stopped. Save the service, then use its power button to start it.")
+                }
             } catch {
                 if Task.isCancelled { return }
                 testPassed = false
@@ -1011,7 +1258,8 @@ private struct ServiceEditor: View {
     }
 
     private var selectedTemplate: ServiceTemplate? {
-        ServiceTemplate.library.first { $0.id == templateID }
+        guard !service.isOnDemand else { return nil }
+        return ServiceTemplate.library.first { $0.id == templateID }
     }
 
     private var currentValues: [String: String] {
@@ -1043,6 +1291,7 @@ private struct ServiceEditor: View {
         configuration.usesKeychainSecret = service.usesKeychainSecret
         configuration.showsInMenuBar = service.showsInMenuBar
         configuration.startsAtLogin = service.startsAtLogin
+        configuration.shortcutKey = service.shortcutKey
         service = configuration
         folderError = nil
     }

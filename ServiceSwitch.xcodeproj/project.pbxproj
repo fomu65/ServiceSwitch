@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C91B84A4ED8C41B792EF0008 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = C91B84A4ED8C41B792EF0007; };
+		984C5875AF6E4439921AAD01 /* ServiceHotKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 984C5875AF6E4439921AAD02 /* ServiceHotKeys.swift */; };
 		45414B7F184147B888AE633B /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 45414B7F184147B888AE633C /* PrivacyInfo.xcprivacy */; };
 		A824C1B2613F4567AB794CAC /* StaticFileServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A824C1B2613F4567AB794CAD /* StaticFileServer.swift */; };
 		0BE8602A4E30540951D3E5DD /* Launcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = D07884419B6FAB887FF502D1 /* Launcher.swift */; };
@@ -29,6 +31,8 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		C91B84A4ED8C41B792EF0003 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "ServiceSwitch Lite.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		984C5875AF6E4439921AAD02 /* ServiceHotKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceHotKeys.swift; sourceTree = "<group>"; };
 		45414B7F184147B888AE633C /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		A824C1B2613F4567AB794CAD /* StaticFileServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StaticFileServer.swift; sourceTree = "<group>"; };
 		005BFFC23D8C5685312D381D /* ServiceKeychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceKeychain.swift; sourceTree = "<group>"; };
@@ -61,6 +65,7 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		C91B84A4ED8C41B792EF0004 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (C91B84A4ED8C41B792EF0008, ); runOnlyForDeploymentPostprocessing = 0; };
 		CA8003021206097066E984FF /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -102,6 +107,7 @@
 				2D35A125C29446A9984A0217 /* ServiceSetupAssistant.swift */,
 				40E2AB28BEEF4975BE9BBF2F /* ServiceShortcuts.swift */,
 				AF3F63F6EABE2FE9D4D1B8F6 /* App.swift */,
+				984C5875AF6E4439921AAD02 /* ServiceHotKeys.swift */,
 				ED1100F4FB7F914BE4ABEC71 /* L10n.swift */,
 				D07884419B6FAB887FF502D1 /* Launcher.swift */,
 				BF8751D536160E0FC5EAE8A3 /* MenuBarIconPicker.swift */,
@@ -120,6 +126,7 @@
 			isa = PBXGroup;
 			children = (
 				38A007151ABE87CC01A5B6E9 /* ServiceSwitch.app */,
+				C91B84A4ED8C41B792EF0003 /* ServiceSwitch Lite.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -127,9 +134,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		0E8A3AD980EC179856012B7E /* ServiceSwitch */ = {
+		0E8A3AD980EC179856012B7E /* ServiceSwitch Lite */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 20BA35986C8D108192A74E6F /* Build configuration list for PBXNativeTarget "ServiceSwitch" */;
+			buildConfigurationList = 20BA35986C8D108192A74E6F /* Build configuration list for PBXNativeTarget "ServiceSwitch Lite" */;
 			buildPhases = (
 				28BE49E1E42D704C38EEA420 /* Sources */,
 				CA8003021206097066E984FF /* Frameworks */,
@@ -139,6 +146,24 @@
 			);
 			dependencies = (
 			);
+			name = "ServiceSwitch Lite";
+			productName = "ServiceSwitch Lite";
+			productReference = C91B84A4ED8C41B792EF0003 /* ServiceSwitch Lite.app */;
+			productType = "com.apple.product-type.application";
+		};
+		C91B84A4ED8C41B792EF0001 /* ServiceSwitch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C91B84A4ED8C41B792EF0002 /* Build configuration list for PBXNativeTarget "ServiceSwitch" */;
+			buildPhases = (
+				28BE49E1E42D704C38EEA420 /* Sources */,
+				C91B84A4ED8C41B792EF0004 /* Frameworks */,
+				E26E44B743A848DED8844ED9 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			packageProductDependencies = (C91B84A4ED8C41B792EF0007, );
 			name = ServiceSwitch;
 			productName = ServiceSwitch;
 			productReference = 38A007151ABE87CC01A5B6E9 /* ServiceSwitch.app */;
@@ -171,8 +196,10 @@
 			productRefGroup = FBDC4F23F93125BBEEAE800C /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
+			packageReferences = (C91B84A4ED8C41B792EF0006, );
 			targets = (
-				0E8A3AD980EC179856012B7E /* ServiceSwitch */,
+				C91B84A4ED8C41B792EF0001 /* ServiceSwitch */,
+				0E8A3AD980EC179856012B7E /* ServiceSwitch Lite */,
 			);
 		};
 /* End PBXProject section */
@@ -202,6 +229,7 @@
 				3D164795BC22425299FBB42E /* ServiceSetupAssistant.swift in Sources */,
 				3295E01574FA4FD4AFC07165 /* ServiceShortcuts.swift in Sources */,
 				9E1FBDCF039160110E2ED74F /* App.swift in Sources */,
+				984C5875AF6E4439921AAD01 /* ServiceHotKeys.swift in Sources */,
 				CE338AB2D884580789207463 /* L10n.swift in Sources */,
 				0BE8602A4E30540951D3E5DD /* Launcher.swift in Sources */,
 				C0A4B505937BB6036125003D /* MenuBarIconPicker.swift in Sources */,
@@ -234,6 +262,14 @@
 		};
 /* End PBXVariantGroup section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		C91B84A4ED8C41B792EF0006 = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/sparkle-project/Sparkle"; requirement = {kind = exactVersion; version = 2.10.1; }; };
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		C91B84A4ED8C41B792EF0007 = {isa = XCSwiftPackageProductDependency; package = C91B84A4ED8C41B792EF0006; productName = Sparkle; };
+/* End XCSwiftPackageProductDependency section */
+
 /* Begin XCBuildConfiguration section */
 		5283471FF90C511CFE244FFF /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -254,13 +290,15 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = E9ZR5MNAYN;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = scripts/Info.plist;
-				MARKETING_VERSION = 1.0;
+				INFOPLIST_FILE = scripts/Info-Direct.plist;
+				MARKETING_VERSION = 1.1;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) SERVICESWITCH_SPARKLE";
 				PRODUCT_BUNDLE_IDENTIFIER = local.serviceswitch.app;
 				PRODUCT_NAME = ServiceSwitch;
 				SKIP_INSTALL = NO;
@@ -286,13 +324,15 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = E9ZR5MNAYN;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = scripts/Info.plist;
-				MARKETING_VERSION = 1.0;
+				INFOPLIST_FILE = scripts/Info-Direct.plist;
+				MARKETING_VERSION = 1.1;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) SERVICESWITCH_SPARKLE";
 				PRODUCT_BUNDLE_IDENTIFIER = local.serviceswitch.app;
 				PRODUCT_NAME = ServiceSwitch;
 				SKIP_INSTALL = NO;
@@ -306,7 +346,7 @@
 				CODE_SIGN_ENTITLEMENTS = ServiceSwitch.entitlements;
 				EXCLUDED_SOURCE_FILE_NAMES = "support-qrcode.png";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = E9ZR5MNAYN;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -327,7 +367,7 @@
 				CODE_SIGN_ENTITLEMENTS = ServiceSwitch.entitlements;
 				EXCLUDED_SOURCE_FILE_NAMES = "support-qrcode.png";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_TEAM = E9ZR5MNAYN;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -372,13 +412,20 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		20BA35986C8D108192A74E6F /* Build configuration list for PBXNativeTarget "ServiceSwitch" */ = {
+		20BA35986C8D108192A74E6F /* Build configuration list for PBXNativeTarget "ServiceSwitch Lite" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FB773C2005DD4CBA9B800001 /* Lite Debug */,
+				FB773C2005DD4CBA9B800002 /* Lite Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = "Lite Release";
+		};
+		C91B84A4ED8C41B792EF0002 /* Build configuration list for PBXNativeTarget "ServiceSwitch" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				59E1BEE911F66DA37FEBACDC /* Debug */,
-				FB773C2005DD4CBA9B800001 /* Lite Debug */,
 				F4C425279CD5DDD18FD6DC6D /* Release */,
-				FB773C2005DD4CBA9B800002 /* Lite Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

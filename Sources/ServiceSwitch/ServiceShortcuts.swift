@@ -16,7 +16,7 @@ struct SavedServiceEntity: AppEntity {
 struct SavedServiceQuery: EntityStringQuery {
     @MainActor
     func entities(for identifiers: [UUID]) async throws -> [SavedServiceEntity] {
-        let entries = try serviceStore().entries.filter(ServiceSwitchEdition.supports)
+        let entries = try serviceStore().entries.filter { !$0.isOnDemand && ServiceSwitchEdition.supports($0) }
         return identifiers.compactMap { id in
             entries.first(where: { $0.id == id }).map { SavedServiceEntity(id: $0.id, name: $0.name) }
         }
@@ -24,7 +24,7 @@ struct SavedServiceQuery: EntityStringQuery {
 
     @MainActor
     func entities(matching string: String) async throws -> [SavedServiceEntity] {
-        let entries = try serviceStore().entries.filter(ServiceSwitchEdition.supports)
+        let entries = try serviceStore().entries.filter { !$0.isOnDemand && ServiceSwitchEdition.supports($0) }
         return entries.filter { string.isEmpty || $0.name.localizedStandardContains(string) }
             .map { SavedServiceEntity(id: $0.id, name: $0.name) }
     }
@@ -141,7 +141,7 @@ private func savedService(_ id: UUID, in store: Services) throws -> Service {
     guard let service = store.entries.first(where: { $0.id == id }) else {
         throw ShortcutServiceError(message: L10n.text("This saved service is no longer available."))
     }
-    guard ServiceSwitchEdition.supports(service) else {
+    guard !service.isOnDemand, ServiceSwitchEdition.supports(service) else {
         throw ShortcutServiceError(message: ServiceSwitchEdition.unavailableMessage)
     }
     return service

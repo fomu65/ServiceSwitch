@@ -4,6 +4,10 @@ import os
 
 enum Launcher {
     final class OutputCapture: Sendable {
+        private let limit: Int
+
+        init(limit: Int = 12_288) { self.limit = limit }
+
         private let completed = OSAllocatedUnfairLock(initialState: false)
 
         var isComplete: Bool { completed.withLock { $0 } }
@@ -14,7 +18,7 @@ enum Launcher {
         func append(_ data: Data) {
             bytes.withLock {
                 $0.append(data)
-                if $0.count > 12_288 { $0.removeFirst($0.count - 12_288) }
+                if $0.count > limit { $0.removeFirst($0.count - limit) }
             }
         }
 
@@ -121,17 +125,23 @@ enum Launcher {
         var pending = Data()
 
         func append(_ data: Data) {
-            guard budget > 0, !data.isEmpty else { return }
+            guard !data.isEmpty else { return }
+            capture?.append(data)
+            guard budget > 0 else { return }
             let count = min(budget, data.count)
             let written = data.prefix(count)
             try? output.write(contentsOf: written)
-            capture?.append(written)
             budget -= count
             if budget == 0 { try? output.write(contentsOf: notice) }
         }
 
-        while let chunk = try? input.read(upToCount: 8192), !chunk.isEmpty {
-            guard budget > 0 else { continue }
+        var buffer = [UInt8](repeating: 0, count: 8192)
+        while true {
+            let count = buffer.withUnsafeMutableBytes { read(input.fileDescriptor, $0.baseAddress, $0.count) }
+            if count < 0, errno == EINTR { continue }
+            guard count > 0 else { break }
+            guard budget > 0 || capture != nil else { continue }
+            let chunk = Data(buffer.prefix(count))
             if pattern.isEmpty {
                 append(chunk)
                 continue

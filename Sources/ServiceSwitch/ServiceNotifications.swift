@@ -2,6 +2,7 @@ import UserNotifications
 
 @MainActor
 final class ServiceNotifications: NSObject, UNUserNotificationCenterDelegate {
+    var openCommandResult: ((UUID) -> Void)?
     private var authorization: Task<Void, Never>?
 
     func install() {
@@ -28,6 +29,10 @@ final class ServiceNotifications: NSObject, UNUserNotificationCenterDelegate {
             guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
             let content = UNMutableNotificationContent()
             switch incident {
+            case .commandCompleted(let outcome):
+                content.title = service.name
+                content.body = outcome.label
+                content.userInfo = ["commandResultID": service.id.uuidString]
             case .startupFailure(let reason):
                 content.title = L10n.format("%@ couldn’t start", L10n.isolate(service.name))
                 content.body = reason
@@ -43,6 +48,14 @@ final class ServiceNotifications: NSObject, UNUserNotificationCenterDelegate {
                 NSLog("ServiceSwitch notification delivery failed: %@", error.localizedDescription)
             }
         }
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            didReceive response: UNNotificationResponse) async {
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              let value = response.notification.request.content.userInfo["commandResultID"] as? String,
+              let id = UUID(uuidString: value) else { return }
+        await MainActor.run { openCommandResult?(id) }
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,

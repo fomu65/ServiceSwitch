@@ -14,7 +14,7 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "0E8A3AD980EC179856012B7E"
+               BlueprintIdentifier = "C91B84A4ED8C41B792EF0001"
                BuildableName = "ServiceSwitch.app"
                BlueprintName = "ServiceSwitch"
                ReferencedContainer = "container:ServiceSwitch.xcodeproj">
@@ -44,7 +44,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "0E8A3AD980EC179856012B7E"
+            BlueprintIdentifier = "C91B84A4ED8C41B792EF0001"
             BuildableName = "ServiceSwitch.app"
             BlueprintName = "ServiceSwitch"
             ReferencedContainer = "container:ServiceSwitch.xcodeproj">
@@ -61,7 +61,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "0E8A3AD980EC179856012B7E"
+            BlueprintIdentifier = "C91B84A4ED8C41B792EF0001"
             BuildableName = "ServiceSwitch.app"
             BlueprintName = "ServiceSwitch"
             ReferencedContainer = "container:ServiceSwitch.xcodeproj">

@@ -16,7 +16,7 @@
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "0E8A3AD980EC179856012B7E"
                BuildableName = "ServiceSwitch.app"
-               BlueprintName = "ServiceSwitch"
+               BlueprintName = "ServiceSwitch Lite"
                ReferencedContainer = "container:ServiceSwitch.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
@@ -46,7 +46,7 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "0E8A3AD980EC179856012B7E"
             BuildableName = "ServiceSwitch.app"
-            BlueprintName = "ServiceSwitch"
+            BlueprintName = "ServiceSwitch Lite"
             ReferencedContainer = "container:ServiceSwitch.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
@@ -63,7 +63,7 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "0E8A3AD980EC179856012B7E"
             BuildableName = "ServiceSwitch.app"
-            BlueprintName = "ServiceSwitch"
+            BlueprintName = "ServiceSwitch Lite"
             ReferencedContainer = "container:ServiceSwitch.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
